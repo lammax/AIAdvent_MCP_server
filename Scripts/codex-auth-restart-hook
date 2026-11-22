@@ -1,0 +1,26 @@
+#!/bin/sh
+# Restarts only the branded Codex/ChatGPT desktop app's own app-server daemon
+# after CodexAuthSwitcher flips ~/.codex/auth.json, so it stops serving requests
+# under the auth it cached at its own startup. Never touches any other Codex
+# process (an IDE extension's own codex process, a bridge-dispatched one-off
+# job, etc.) — those are out of scope and killing one could interrupt someone
+# else's active session. The app relaunches this daemon on its own within a
+# couple of seconds, so a plain kill is enough.
+#
+# Configured via REMOTE_CODEX_AUTH_RESTART_COMMAND; invoked by MCP_server's
+# CodexAuthSwitcher with no arguments and no shell expansion of this script's
+# own contents (see Sources/Shared/agentbridge/CodexAuthSwitcher.swift).
+set -eu
+
+PATTERN='ChatGPT\.app/Contents/Resources/codex-cli/CodexCLI\.app/Contents/MacOS/codex .*app-server'
+
+pgrep -f "$PATTERN" 2>/dev/null | while read -r pid; do
+  command=$(ps -p "$pid" -o command= 2>/dev/null || true)
+  case "$command" in
+    *"/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex "*"app-server"*)
+      kill "$pid" 2>/dev/null || true
+      ;;
+  esac
+done
+
+exit 0
