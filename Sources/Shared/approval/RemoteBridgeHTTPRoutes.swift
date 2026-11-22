@@ -142,6 +142,22 @@ public struct RemoteBridgeRawHistoryResponse: Content, Sendable {
     public let text: String
 }
 
+public struct RemoteBridgeAuthModeRequest: Content, Sendable {
+    public let mode: String
+
+    public init(mode: String) {
+        self.mode = mode
+    }
+}
+
+public struct RemoteBridgeAuthModeResponse: Content, Sendable {
+    public let mode: String
+
+    public init(_ mode: CodexAuthMode) {
+        self.mode = mode.rawValue
+    }
+}
+
 public struct RemoteBridgeUsageResponse: Content, Sendable {
     public let agent: String
     public let text: String
@@ -178,7 +194,9 @@ public func configureRemoteBridgeHTTPRoutes(
     projectRegistry: RemoteProjectRegistry?,
     conversations: RemoteConversationCatalog?,
     usage: RemoteUsageService? = nil,
-    codexPath: String? = nil
+    codexPath: String? = nil,
+    codexHomePath: String? = nil,
+    openAIAPIKeyPath: String? = nil
 ) {
     @Sendable func requireBridgeAuthorization(_ request: Request) throws {
         guard authorization.isBearerAuthorized(request) else {
@@ -323,6 +341,52 @@ public func configureRemoteBridgeHTTPRoutes(
             return RemoteBridgeUsageResponse(agent: agent, report: try await usage.report(agent: agent))
         } catch {
             throw Abort(.serviceUnavailable, reason: RemoteUsageError.unavailable.localizedDescription)
+        }
+    }
+
+    app.get("v1", "auth", "mode") { request async throws -> RemoteBridgeAuthModeResponse in
+        try requireBridgeAuthorization(request)
+        guard let codexHomePath else {
+            throw Abort(.serviceUnavailable, reason: "Codex home is not configured.")
+        }
+        return RemoteBridgeAuthModeResponse(CodexAuthSwitcher.currentMode(codexHomePath: codexHomePath))
+    }
+
+    app.post("v1", "auth", "mode") { request async throws -> RemoteBridgeAuthModeResponse in
+        try requireBridgeAuthorization(request)
+        guard let codexPath, let codexHomePath else {
+            throw Abort(.serviceUnavailable, reason: "Codex auth switching is not configured.")
+        }
+        let body = try request.content.decode(RemoteBridgeAuthModeRequest.self)
+        switch body.mode {
+        case "chatgpt":
+            do {
+                let mode = try await Task.detached(priority: .utility) {
+                    try CodexAuthSwitcher.switchToChatGPT(codexHomePath: codexHomePath)
+                }.value
+                return RemoteBridgeAuthModeResponse(mode)
+            } catch {
+                throw Abort(.internalServerError, reason: "Could not switch Codex back to the subscription.")
+            }
+        case "apikey":
+            guard let openAIAPIKeyPath else {
+                throw Abort(.serviceUnavailable, reason: "OpenAI API key is not configured.")
+            }
+            do {
+                let mode = try await Task.detached(priority: .utility) {
+                    let apiKey = try String(contentsOfFile: openAIAPIKeyPath, encoding: .utf8)
+                    return try CodexAuthSwitcher.switchToAPIKey(
+                        codexExecutablePath: codexPath,
+                        codexHomePath: codexHomePath,
+                        apiKey: apiKey
+                    )
+                }.value
+                return RemoteBridgeAuthModeResponse(mode)
+            } catch {
+                throw Abort(.internalServerError, reason: "Could not switch Codex to the OpenAI API key.")
+            }
+        default:
+            throw Abort(.badRequest, reason: "mode must be chatgpt or apikey.")
         }
     }
 

@@ -703,6 +703,59 @@ final class RemoteTests: XCTestCase {
         )
     }
 
+    func testCodexAuthSwitcherBacksUpAndRestoresTheSubscriptionAuthFile() throws {
+        let codexHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CodexAuthSwitcher-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: codexHome) }
+
+        let subscriptionAuth = #"{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":"secret-refresh-token"}"#
+        try subscriptionAuth.write(to: codexHome.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
+
+        // Fake `codex` binary: `login --with-api-key` reads the key from stdin and writes
+        // $CODEX_HOME/auth.json the same way the real CLI does, so the switcher's own
+        // backup/restore logic is exercised exactly as it runs against the real tool.
+        let script = codexHome.appendingPathComponent("fake-codex")
+        try """
+        #!/bin/sh
+        if [ "$1" = "login" ] && [ "$2" = "--with-api-key" ]; then
+          key=$(cat)
+          printf '{"auth_mode":"apikey","OPENAI_API_KEY":"%s"}' "$key" > "$CODEX_HOME/auth.json"
+          exit 0
+        fi
+        exit 1
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+
+        XCTAssertEqual(CodexAuthSwitcher.currentMode(codexHomePath: codexHome.path), .chatgpt)
+
+        let afterSwitch = try CodexAuthSwitcher.switchToAPIKey(
+            codexExecutablePath: script.path, codexHomePath: codexHome.path, apiKey: "sk-test-key"
+        )
+        XCTAssertEqual(afterSwitch, .apikey)
+        XCTAssertEqual(CodexAuthSwitcher.currentMode(codexHomePath: codexHome.path), .apikey)
+        let backupContents = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path, encoding: .utf8)
+        XCTAssertTrue(backupContents.contains("secret-refresh-token"))
+
+        // A second switch to the API key must not clobber the backed-up subscription
+        // tokens with a copy of the API-key auth it's about to overwrite anyway.
+        _ = try CodexAuthSwitcher.switchToAPIKey(
+            codexExecutablePath: script.path, codexHomePath: codexHome.path, apiKey: "sk-test-key-2"
+        )
+        let backupAfterSecondSwitch = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path, encoding: .utf8)
+        XCTAssertTrue(backupAfterSecondSwitch.contains("secret-refresh-token"))
+
+        let afterRestore = try CodexAuthSwitcher.switchToChatGPT(codexHomePath: codexHome.path)
+        XCTAssertEqual(afterRestore, .chatgpt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path))
+        let restoredContents = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json").path, encoding: .utf8)
+        XCTAssertTrue(restoredContents.contains("secret-refresh-token"))
+
+        // Idempotent: switching back again with no backup present is a no-op, not an error.
+        let secondRestore = try CodexAuthSwitcher.switchToChatGPT(codexHomePath: codexHome.path)
+        XCTAssertEqual(secondRestore, .chatgpt)
+    }
+
     func testUsageReturnsPersistedAnswerWithoutQueueOrAgentMode() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }
@@ -1074,6 +1127,81 @@ final class RemoteTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(completed?.response, "Done: Bridge test")
+    }
+
+    func testAuthModeEndpointsSwitchCodexBetweenSubscriptionAndAPIKey() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let project = fixture.directory.resolvingSymlinksInPath().path
+        let bridgeJobRepository = try SQLiteAgentBridgeJobRepository(
+            path: fixture.directory.appendingPathComponent("agent-bridge-jobs.sqlite").path
+        )
+        let jobs = AgentBridgeJobService(repository: bridgeJobRepository, runner: StubClaudeRunner(), workingDirectory: project)
+        try await jobs.start()
+        let app = try await Application.make(.testing)
+        defer { Task { try? await app.asyncShutdown() } }
+        let bridgeToken = "bridge-token-that-is-at-least-32-characters"
+
+        let codexHome = fixture.directory.appendingPathComponent("codex-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        try #"{"auth_mode":"chatgpt","tokens":"secret-refresh-token"}"#
+            .write(to: codexHome.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
+        let fakeCodex = fixture.directory.appendingPathComponent("fake-codex")
+        try """
+        #!/bin/sh
+        if [ "$1" = "login" ] && [ "$2" = "--with-api-key" ]; then
+          key=$(cat)
+          printf '{"auth_mode":"apikey","OPENAI_API_KEY":"%s"}' "$key" > "$CODEX_HOME/auth.json"
+          exit 0
+        fi
+        exit 1
+        """.write(to: fakeCodex, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCodex.path)
+        let apiKeyFile = fixture.directory.appendingPathComponent("openai-api-key")
+        try "sk-test-key".write(to: apiKeyFile, atomically: true, encoding: .utf8)
+
+        configureRemoteBridgeHTTPRoutes(
+            app: app,
+            claudeService: jobs,
+            approvalService: fixture.service,
+            authorization: ApprovalHTTPAuthorization(token: bridgeToken),
+            projects: [RemoteProject(name: "Test", path: project)],
+            projectRegistry: nil,
+            conversations: nil,
+            codexPath: fakeCodex.path,
+            codexHomePath: codexHome.path,
+            openAIAPIKeyPath: apiKeyFile.path
+        )
+
+        var headers = HTTPHeaders()
+        headers.bearerAuthorization = .init(token: bridgeToken)
+        headers.contentType = .json
+
+        let initialMode = try await app.sendRequest(.GET, "/v1/auth/mode", headers: headers)
+        XCTAssertEqual(initialMode.status, .ok)
+        XCTAssertEqual(try initialMode.content.decode(RemoteBridgeAuthModeResponse.self).mode, "chatgpt")
+
+        let switchToAPIKey = try await app.sendRequest(
+            .POST, "/v1/auth/mode", headers: headers,
+            body: ByteBuffer(data: try JSONEncoder().encode(RemoteBridgeAuthModeRequest(mode: "apikey")))
+        )
+        XCTAssertEqual(switchToAPIKey.status, .ok)
+        XCTAssertEqual(try switchToAPIKey.content.decode(RemoteBridgeAuthModeResponse.self).mode, "apikey")
+
+        let switchedMode = try await app.sendRequest(.GET, "/v1/auth/mode", headers: headers)
+        XCTAssertEqual(try switchedMode.content.decode(RemoteBridgeAuthModeResponse.self).mode, "apikey")
+
+        let switchBack = try await app.sendRequest(
+            .POST, "/v1/auth/mode", headers: headers,
+            body: ByteBuffer(data: try JSONEncoder().encode(RemoteBridgeAuthModeRequest(mode: "chatgpt")))
+        )
+        XCTAssertEqual(switchBack.status, .ok)
+        XCTAssertEqual(try switchBack.content.decode(RemoteBridgeAuthModeResponse.self).mode, "chatgpt")
+        let restoredContents = try String(contentsOf: codexHome.appendingPathComponent("auth.json"), encoding: .utf8)
+        XCTAssertTrue(restoredContents.contains("secret-refresh-token"))
+
+        let unauthorized = try await app.sendRequest(.GET, "/v1/auth/mode")
+        XCTAssertEqual(unauthorized.status, .unauthorized)
     }
 
     func testCodexHTTPEnablesModeOnlyAfterValidAuthenticatedMessage() async throws {

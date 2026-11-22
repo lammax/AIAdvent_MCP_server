@@ -22,6 +22,10 @@ enum RemoteHTTPServer {
         let projects = await projectRegistry.projects()
         let codexPath = ProcessInfo.processInfo.environment["REMOTE_CODEX_PATH"]
             ?? "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        let codexHomePath = ProcessInfo.processInfo.environment["REMOTE_CODEX_HOME"]
+            ?? "\(NSHomeDirectory())/.codex"
+        let openAIAPIKeyPath = ProcessInfo.processInfo.environment["REMOTE_OPENAI_API_KEY_FILE"]
+            ?? "\(NSHomeDirectory())/Library/Application Support/EnergyBotRemote/openai-api-key"
         let conversations = RemoteConversationCatalog(
             reader: RemoteCLIConversationsReader(codexPath: codexPath, claudePath: configuration.claudeExecutablePath),
             repository: repository, projectRegistry: projectRegistry
@@ -140,7 +144,9 @@ enum RemoteHTTPServer {
                 usage: RemoteUsageService(reader: RemoteCLIUsageReader(
                     codexPath: codexPath, claudePath: configuration.claudeExecutablePath
                 )),
-                codexPath: codexPath
+                codexPath: codexPath,
+                codexHomePath: codexHomePath,
+                openAIAPIKeyPath: openAIAPIKeyPath
             )
             app.logger.info("Remote Agent Bridge is enabled on the local HTTP server.")
         } else if configuration.bridgeToken != nil {
