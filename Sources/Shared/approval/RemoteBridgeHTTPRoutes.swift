@@ -198,6 +198,9 @@ public func configureRemoteBridgeHTTPRoutes(
     codexHomePath: String? = nil,
     openAIAPIKeyPath: String? = nil
 ) {
+    let codexAuthRestartCommand = ProcessInfo.processInfo.environment[
+        "REMOTE_CODEX_AUTH_RESTART_COMMAND"
+    ]
     @Sendable func requireBridgeAuthorization(_ request: Request) throws {
         guard authorization.isBearerAuthorized(request) else {
             throw Abort(.unauthorized, reason: "Bridge authorization is required.")
@@ -362,7 +365,10 @@ public func configureRemoteBridgeHTTPRoutes(
         case "chatgpt":
             do {
                 let mode = try await Task.detached(priority: .utility) {
-                    try CodexAuthSwitcher.switchToChatGPT(codexHomePath: codexHomePath)
+                    try CodexAuthSwitcher.switchToChatGPT(
+                        codexHomePath: codexHomePath,
+                        restartCommandPath: codexAuthRestartCommand
+                    )
                 }.value
                 return RemoteBridgeAuthModeResponse(mode)
             } catch {
@@ -378,7 +384,8 @@ public func configureRemoteBridgeHTTPRoutes(
                     return try CodexAuthSwitcher.switchToAPIKey(
                         codexExecutablePath: codexPath,
                         codexHomePath: codexHomePath,
-                        apiKey: apiKey
+                        apiKey: apiKey,
+                        restartCommandPath: codexAuthRestartCommand
                     )
                 }.value
                 return RemoteBridgeAuthModeResponse(mode)

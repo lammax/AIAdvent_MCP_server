@@ -21,6 +21,7 @@ public enum CodexAuthSwitcherError: LocalizedError, Sendable {
     case emptyAPIKey
     case loginFailed(String)
     case authFileUnreadable
+    case restartFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -30,6 +31,8 @@ public enum CodexAuthSwitcherError: LocalizedError, Sendable {
             return "codex login --with-api-key failed: \(detail)"
         case .authFileUnreadable:
             return "Could not read Codex auth.json."
+        case .restartFailed(let detail):
+            return "Configured Codex restart hook failed: \(detail)"
         }
     }
 }
@@ -55,7 +58,8 @@ public enum CodexAuthSwitcher {
     public static func switchToAPIKey(
         codexExecutablePath: String,
         codexHomePath: String,
-        apiKey: String
+        apiKey: String,
+        restartCommandPath: String? = nil
     ) throws -> CodexAuthMode {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { throw CodexAuthSwitcherError.emptyAPIKey }
@@ -68,6 +72,7 @@ public enum CodexAuthSwitcher {
         }
 
         try runCodexLogin(executablePath: codexExecutablePath, codexHomePath: codexHomePath, apiKey: trimmedKey)
+        try runRestartHookIfConfigured(restartCommandPath)
         return currentMode(codexHomePath: codexHomePath)
     }
 
@@ -77,7 +82,10 @@ public enum CodexAuthSwitcher {
     /// backup present (already on, or never left, the subscription) is a
     /// no-op.
     @discardableResult
-    public static func switchToChatGPT(codexHomePath: String) throws -> CodexAuthMode {
+    public static func switchToChatGPT(
+        codexHomePath: String,
+        restartCommandPath: String? = nil
+    ) throws -> CodexAuthMode {
         let authFilePath = "\(codexHomePath)/auth.json"
         let backupFilePath = "\(codexHomePath)/auth.json.chatgpt-backup"
         guard FileManager.default.fileExists(atPath: backupFilePath) else {
@@ -88,6 +96,7 @@ public enum CodexAuthSwitcher {
         }
         try FileManager.default.copyItem(atPath: backupFilePath, toPath: authFilePath)
         try FileManager.default.removeItem(atPath: backupFilePath)
+        try runRestartHookIfConfigured(restartCommandPath)
         return currentMode(codexHomePath: codexHomePath)
     }
 
@@ -115,6 +124,39 @@ public enum CodexAuthSwitcher {
             let errorData = stderr.fileHandleForReading.readDataToEndOfFile()
             let errorOutput = String(data: errorData, encoding: .utf8) ?? ""
             throw CodexAuthSwitcherError.loginFailed(errorOutput.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// The desktop Codex process may keep an app-server alive after auth.json
+    /// changes. Restarting it is delegated to an explicit operator-provided
+    /// executable; an unconditional kill could terminate unrelated sessions.
+    private static func runRestartHookIfConfigured(_ rawPath: String?) throws {
+        guard let rawPath else { return }
+        let path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return }
+        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else {
+            throw CodexAuthSwitcherError.restartFailed("hook is not an executable absolute path")
+        }
+
+        let process = Process()
+        let stderr = Pipe()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = stderr
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            throw CodexAuthSwitcherError.restartFailed(error.localizedDescription)
+        }
+        guard process.terminationStatus == 0 else {
+            let output = String(
+                data: stderr.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw CodexAuthSwitcherError.restartFailed(
+                output.isEmpty ? "exit status \(process.terminationStatus)" : output
+            )
         }
     }
 }

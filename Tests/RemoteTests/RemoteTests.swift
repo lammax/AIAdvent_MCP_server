@@ -727,26 +727,50 @@ final class RemoteTests: XCTestCase {
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
 
+        // The bridge must not kill arbitrary Codex processes.  If an operator
+        // supplies an explicit executable hook, it is invoked after each auth
+        // transition and inherits the bridge process environment.
+        let restartMarker = codexHome.appendingPathComponent("restart-hook.log")
+        let restartHook = codexHome.appendingPathComponent("restart-hook")
+        let markerPath = restartMarker.path.replacingOccurrences(of: "'", with: "'\\''")
+        try """
+        #!/bin/sh
+        printf 'restart\\n' >> '\(markerPath)'
+        """.write(to: restartHook, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: restartHook.path)
+
         XCTAssertEqual(CodexAuthSwitcher.currentMode(codexHomePath: codexHome.path), .chatgpt)
 
         let afterSwitch = try CodexAuthSwitcher.switchToAPIKey(
-            codexExecutablePath: script.path, codexHomePath: codexHome.path, apiKey: "sk-test-key"
+            codexExecutablePath: script.path,
+            codexHomePath: codexHome.path,
+            apiKey: "sk-test-key",
+            restartCommandPath: restartHook.path
         )
         XCTAssertEqual(afterSwitch, .apikey)
         XCTAssertEqual(CodexAuthSwitcher.currentMode(codexHomePath: codexHome.path), .apikey)
+        XCTAssertEqual(try String(contentsOf: restartMarker, encoding: .utf8), "restart\n")
         let backupContents = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path, encoding: .utf8)
         XCTAssertTrue(backupContents.contains("secret-refresh-token"))
 
         // A second switch to the API key must not clobber the backed-up subscription
         // tokens with a copy of the API-key auth it's about to overwrite anyway.
         _ = try CodexAuthSwitcher.switchToAPIKey(
-            codexExecutablePath: script.path, codexHomePath: codexHome.path, apiKey: "sk-test-key-2"
+            codexExecutablePath: script.path,
+            codexHomePath: codexHome.path,
+            apiKey: "sk-test-key-2",
+            restartCommandPath: restartHook.path
         )
+        XCTAssertEqual(try String(contentsOf: restartMarker, encoding: .utf8), "restart\nrestart\n")
         let backupAfterSecondSwitch = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path, encoding: .utf8)
         XCTAssertTrue(backupAfterSecondSwitch.contains("secret-refresh-token"))
 
-        let afterRestore = try CodexAuthSwitcher.switchToChatGPT(codexHomePath: codexHome.path)
+        let afterRestore = try CodexAuthSwitcher.switchToChatGPT(
+            codexHomePath: codexHome.path,
+            restartCommandPath: restartHook.path
+        )
         XCTAssertEqual(afterRestore, .chatgpt)
+        XCTAssertEqual(try String(contentsOf: restartMarker, encoding: .utf8), "restart\nrestart\nrestart\n")
         XCTAssertFalse(FileManager.default.fileExists(atPath: codexHome.appendingPathComponent("auth.json.chatgpt-backup").path))
         let restoredContents = try String(contentsOfFile: codexHome.appendingPathComponent("auth.json").path, encoding: .utf8)
         XCTAssertTrue(restoredContents.contains("secret-refresh-token"))

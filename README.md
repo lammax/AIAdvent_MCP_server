@@ -206,6 +206,7 @@ updates; certificate replacement or expiration requires a separate planned check
 | `REMOTE_RESUMABLE_WAIT_SECONDS` | `240` | One synchronous MCP wait window before returning `pending`, from 1 to 3,600 seconds. |
 | `REMOTE_CLAUDE_PATH` | `~/.local/bin/claude` | Claude Code executable used by the remote task worker. |
 | `REMOTE_CLAUDE_WORKING_DIRECTORY` | `~/Documents/ThisIsMy/Programming/AI` | Working directory for remotely submitted Claude tasks. |
+| `REMOTE_CODEX_AUTH_RESTART_COMMAND` | none | Optional absolute executable helper invoked after Codex auth mode changes. It must restart only the intended Codex app-server; no shell expansion or unconditional process kill is performed. |
 
 For a development run, generate a token without committing or printing it:
 
@@ -244,6 +245,15 @@ retry instead of starting a second worker task. The bridge token is separate fro
 the PWA login token and must never be sent to MAX or included in logs. If
 `REMOTE_HOST` is a Tailscale address, the bridge is disabled rather than being
 exposed through that interface.
+
+For the Codex-only auth fallback, the bridge also exposes `GET/POST
+/v1/auth/mode`. It temporarily switches the shared Codex `auth.json` between the
+ChatGPT subscription and the configured OpenAI API key. A running Codex
+app-server may keep the old credentials; set `REMOTE_CODEX_AUTH_RESTART_COMMAND`
+to an absolute executable helper when this Remote instance needs an automatic
+restart. The helper is opt-in, receives no shell-expanded arguments, and must
+restart only the intended process because other Codex sessions may be active on
+the same Mac.
 
 ### Continue a project chat from Remote
 
