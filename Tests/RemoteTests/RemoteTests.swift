@@ -813,6 +813,20 @@ final class RemoteTests: XCTestCase {
         XCTAssertNil(next)
     }
 
+    func testUsageInvalidationDoesNotReuseSnapshotAfterAuthChange() async throws {
+        let reader = TestUsageReader()
+        let usage = RemoteUsageService(reader: reader)
+
+        _ = try await usage.report(agent: "codex")
+        let callsAfterFirstReport = await reader.calls
+        XCTAssertEqual(callsAfterFirstReport, 1)
+
+        await usage.invalidate(agent: "codex")
+        _ = try await usage.report(agent: "codex")
+        let callsAfterInvalidation = await reader.calls
+        XCTAssertEqual(callsAfterInvalidation, 2)
+    }
+
     func testUsageSnapshotInsertIsIdempotentUnderConcurrency() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }
@@ -1165,6 +1179,8 @@ final class RemoteTests: XCTestCase {
         let app = try await Application.make(.testing)
         defer { Task { try? await app.asyncShutdown() } }
         let bridgeToken = "bridge-token-that-is-at-least-32-characters"
+        let usageReader = TestUsageReader()
+        let usage = RemoteUsageService(reader: usageReader)
 
         let codexHome = fixture.directory.appendingPathComponent("codex-home", isDirectory: true)
         try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
@@ -1192,6 +1208,7 @@ final class RemoteTests: XCTestCase {
             projects: [RemoteProject(name: "Test", path: project)],
             projectRegistry: nil,
             conversations: nil,
+            usage: usage,
             codexPath: fakeCodex.path,
             codexHomePath: codexHome.path,
             openAIAPIKeyPath: apiKeyFile.path
@@ -1204,6 +1221,10 @@ final class RemoteTests: XCTestCase {
         let initialMode = try await app.sendRequest(.GET, "/v1/auth/mode", headers: headers)
         XCTAssertEqual(initialMode.status, .ok)
         XCTAssertEqual(try initialMode.content.decode(RemoteBridgeAuthModeResponse.self).mode, "chatgpt")
+        let initialUsage = try await app.sendRequest(.GET, "/v1/usage?agent=codex", headers: headers)
+        XCTAssertEqual(initialUsage.status, .ok)
+        let callsAfterInitialUsage = await usageReader.calls
+        XCTAssertEqual(callsAfterInitialUsage, 1)
 
         let switchToAPIKey = try await app.sendRequest(
             .POST, "/v1/auth/mode", headers: headers,
@@ -1211,6 +1232,10 @@ final class RemoteTests: XCTestCase {
         )
         XCTAssertEqual(switchToAPIKey.status, .ok)
         XCTAssertEqual(try switchToAPIKey.content.decode(RemoteBridgeAuthModeResponse.self).mode, "apikey")
+        let usageAfterAPIKeySwitch = try await app.sendRequest(.GET, "/v1/usage?agent=codex", headers: headers)
+        XCTAssertEqual(usageAfterAPIKeySwitch.status, .ok)
+        let callsAfterAPIKeySwitch = await usageReader.calls
+        XCTAssertEqual(callsAfterAPIKeySwitch, 2)
 
         let switchedMode = try await app.sendRequest(.GET, "/v1/auth/mode", headers: headers)
         XCTAssertEqual(try switchedMode.content.decode(RemoteBridgeAuthModeResponse.self).mode, "apikey")
@@ -1221,6 +1246,10 @@ final class RemoteTests: XCTestCase {
         )
         XCTAssertEqual(switchBack.status, .ok)
         XCTAssertEqual(try switchBack.content.decode(RemoteBridgeAuthModeResponse.self).mode, "chatgpt")
+        let usageAfterSubscriptionSwitch = try await app.sendRequest(.GET, "/v1/usage?agent=codex", headers: headers)
+        XCTAssertEqual(usageAfterSubscriptionSwitch.status, .ok)
+        let callsAfterSubscriptionSwitch = await usageReader.calls
+        XCTAssertEqual(callsAfterSubscriptionSwitch, 3)
         let restoredContents = try String(contentsOf: codexHome.appendingPathComponent("auth.json"), encoding: .utf8)
         XCTAssertTrue(restoredContents.contains("secret-refresh-token"))
 

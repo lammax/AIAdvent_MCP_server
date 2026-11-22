@@ -363,6 +363,7 @@ public func configureRemoteBridgeHTTPRoutes(
         let body = try request.content.decode(RemoteBridgeAuthModeRequest.self)
         switch body.mode {
         case "chatgpt":
+            if let usage { await usage.invalidate(agent: "codex") }
             do {
                 let mode = try await Task.detached(priority: .utility) {
                     try CodexAuthSwitcher.switchToChatGPT(
@@ -370,6 +371,7 @@ public func configureRemoteBridgeHTTPRoutes(
                         restartCommandPath: codexAuthRestartCommand
                     )
                 }.value
+                if let usage { await usage.invalidate(agent: "codex") }
                 return RemoteBridgeAuthModeResponse(mode)
             } catch {
                 throw Abort(.internalServerError, reason: "Could not switch Codex back to the subscription.")
@@ -378,6 +380,7 @@ public func configureRemoteBridgeHTTPRoutes(
             guard let openAIAPIKeyPath else {
                 throw Abort(.serviceUnavailable, reason: "OpenAI API key is not configured.")
             }
+            if let usage { await usage.invalidate(agent: "codex") }
             do {
                 let mode = try await Task.detached(priority: .utility) {
                     let apiKey = try String(contentsOfFile: openAIAPIKeyPath, encoding: .utf8)
@@ -388,6 +391,7 @@ public func configureRemoteBridgeHTTPRoutes(
                         restartCommandPath: codexAuthRestartCommand
                     )
                 }.value
+                if let usage { await usage.invalidate(agent: "codex") }
                 return RemoteBridgeAuthModeResponse(mode)
             } catch {
                 throw Abort(.internalServerError, reason: "Could not switch Codex to the OpenAI API key.")

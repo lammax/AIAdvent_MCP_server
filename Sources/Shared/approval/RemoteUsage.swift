@@ -40,19 +40,42 @@ public actor RemoteUsageService {
     private let reader: any RemoteUsageReading
     private var cached: [String: RemoteUsageReport] = [:]
     private var pending: [String: Task<RemoteUsageReport, Error>] = [:]
+    private var generations: [String: UInt64] = [:]
 
     public init(reader: any RemoteUsageReading) { self.reader = reader }
+
+    /// Drop a provider snapshot when the provider's authentication changes.
+    ///
+    /// A usage report is tied to the credentials that produced it. In particular,
+    /// a healthy subscription report must not be reused immediately after Codex
+    /// switches to an API key. Cancel the in-flight coalesced read as well and use
+    /// a generation so a read that races with invalidation cannot repopulate the
+    /// cache after it finishes.
+    public func invalidate(agent: String) {
+        guard agent == "codex" || agent == "claude" else { return }
+        cached[agent] = nil
+        generations[agent, default: 0] &+= 1
+        pending[agent]?.cancel()
+        pending[agent] = nil
+    }
 
     public func report(agent: String) async throws -> RemoteUsageReport {
         guard agent == "codex" || agent == "claude" else { throw RemoteUsageError.unavailable }
         if let report = cached[agent], Date().timeIntervalSince(report.fetchedAt) < 30 { return report }
         if let task = pending[agent] { return try await task.value }
+        let generation = generations[agent, default: 0]
         let reader = reader
         let task = Task { try await reader.read(agent: agent) }
         pending[agent] = task
-        defer { pending[agent] = nil }
+        defer {
+            if generations[agent, default: 0] == generation {
+                pending[agent] = nil
+            }
+        }
         let report = try await task.value
-        cached[agent] = report
+        if generations[agent, default: 0] == generation {
+            cached[agent] = report
+        }
         return report
     }
 }
