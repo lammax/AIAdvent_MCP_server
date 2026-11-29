@@ -23,6 +23,7 @@ struct CodexAppServerRunner: Sendable {
             let process = Process()
             let inputPipe = Pipe()
             let outputPipe = Pipe()
+            let errorPipe = Pipe()
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = ["app-server"]
                 + Self.gitPermissionOverrides(directory: directory)
@@ -35,7 +36,7 @@ struct CodexAppServerRunner: Sendable {
             process.currentDirectoryURL = URL(fileURLWithPath: directory)
             process.standardInput = inputPipe
             process.standardOutput = outputPipe
-            process.standardError = FileHandle.nullDevice
+            process.standardError = errorPipe
             var environment = ProcessInfo.processInfo.environment
             environment["REMOTE_MESSAGE_CHANNEL"] = "web"
             process.environment = environment
@@ -65,7 +66,9 @@ struct CodexAppServerRunner: Sendable {
             let initialized = try Self.response(
                 id: 1,
                 from: outputPipe.fileHandleForReading,
-                buffered: &buffered
+                buffered: &buffered,
+                process: process,
+                error: errorPipe.fileHandleForReading
             )
             try Self.requireSuccess(initialized)
             try Self.send(["method": "initialized", "params": [:]], to: inputPipe.fileHandleForWriting)
@@ -82,7 +85,9 @@ struct CodexAppServerRunner: Sendable {
             let started = try Self.response(
                 id: 2,
                 from: outputPipe.fileHandleForReading,
-                buffered: &buffered
+                buffered: &buffered,
+                process: process,
+                error: errorPipe.fileHandleForReading
             )
             try Self.requireSuccess(started)
             guard let thread = (started["result"] as? [String: Any])?["thread"] as? [String: Any],
@@ -112,7 +117,9 @@ struct CodexAppServerRunner: Sendable {
             let turn = try Self.completedTurn(
                 threadID: sessionID,
                 from: outputPipe.fileHandleForReading,
-                buffered: &buffered
+                buffered: &buffered,
+                process: process,
+                error: errorPipe.fileHandleForReading
             )
             guard let items = turn["items"] as? [[String: Any]],
                   let response = items.reversed().compactMap(Self.agentMessage).first,
@@ -167,10 +174,27 @@ struct CodexAppServerRunner: Sendable {
         RemoteClaudeJobError.processFailed("Codex app-server failed: \(stage).")
     }
 
+    private static func processFailure(
+        _ stage: String,
+        process: Process,
+        error: FileHandle
+    ) -> RemoteClaudeJobError {
+        process.waitUntilExit()
+        let detail = String(data: error.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        let suffix = detail.map { " stderr: \(String($0.prefix(500)))" } ?? ""
+        return RemoteClaudeJobError.processFailed(
+            "Codex app-server failed: \(stage) (exit \(process.terminationStatus)).\(suffix)"
+        )
+    }
+
     private static func response(
         id: Int,
         from output: FileHandle,
-        buffered: inout Data
+        buffered: inout Data,
+        process: Process,
+        error: FileHandle
     ) throws -> [String: Any] {
         while true {
             while let newline = buffered.firstIndex(of: 10) {
@@ -184,7 +208,9 @@ struct CodexAppServerRunner: Sendable {
             }
             guard buffered.count < 10_000_000 else { throw failure("initialize or thread/start response exceeded the limit") }
             let chunk = output.availableData
-            guard !chunk.isEmpty else { throw failure("process exited before initialize or thread/start completed") }
+            guard !chunk.isEmpty else {
+                throw processFailure("process exited before initialize or thread/start completed", process: process, error: error)
+            }
             buffered.append(chunk)
         }
     }
@@ -192,7 +218,9 @@ struct CodexAppServerRunner: Sendable {
     private static func completedTurn(
         threadID: String,
         from output: FileHandle,
-        buffered: inout Data
+        buffered: inout Data,
+        process: Process,
+        error: FileHandle
     ) throws -> [String: Any] {
         while true {
             while let newline = buffered.firstIndex(of: 10) {
@@ -218,7 +246,9 @@ struct CodexAppServerRunner: Sendable {
             }
             guard buffered.count < 10_000_000 else { throw failure("turn response exceeded the limit") }
             let chunk = output.availableData
-            guard !chunk.isEmpty else { throw failure("process exited before turn completion") }
+            guard !chunk.isEmpty else {
+                throw processFailure("process exited before turn completion", process: process, error: error)
+            }
             buffered.append(chunk)
         }
     }
