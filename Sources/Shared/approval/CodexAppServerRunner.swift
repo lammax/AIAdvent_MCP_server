@@ -88,10 +88,10 @@ struct CodexAppServerRunner: Sendable {
             guard let thread = (started["result"] as? [String: Any])?["thread"] as? [String: Any],
                   let sessionID = thread["id"] as? String,
                   UUID(uuidString: sessionID) != nil else {
-                throw RemoteConversationError.unavailable
+                throw Self.failure("thread/start did not return a valid thread")
             }
             if let retiredSessionID {
-                guard let repository else { throw RemoteConversationError.unavailable }
+                guard let repository else { throw Self.failure("rotation repository is unavailable") }
                 try await repository.markCodexConversationRotated(
                     jobID: job.id,
                     project: directory,
@@ -163,6 +163,10 @@ struct CodexAppServerRunner: Sendable {
         }
     }
 
+    private static func failure(_ stage: String) -> RemoteClaudeJobError {
+        RemoteClaudeJobError.processFailed("Codex app-server failed: (stage).")
+    }
+
     private static func response(
         id: Int,
         from output: FileHandle,
@@ -178,9 +182,9 @@ struct CodexAppServerRunner: Sendable {
                 let responseID = (message["id"] as? Int) ?? (message["id"] as? NSNumber)?.intValue
                 if responseID == id { return message }
             }
-            guard buffered.count < 10_000_000 else { throw RemoteConversationError.unavailable }
+            guard buffered.count < 10_000_000 else { throw failure("initialize or thread/start response exceeded the limit") }
             let chunk = output.availableData
-            guard !chunk.isEmpty else { throw RemoteConversationError.unavailable }
+            guard !chunk.isEmpty else { throw failure("process exited before initialize or thread/start completed") }
             buffered.append(chunk)
         }
     }
@@ -212,9 +216,9 @@ struct CodexAppServerRunner: Sendable {
                 }
                 return turn
             }
-            guard buffered.count < 10_000_000 else { throw RemoteConversationError.unavailable }
+            guard buffered.count < 10_000_000 else { throw failure("turn response exceeded the limit") }
             let chunk = output.availableData
-            guard !chunk.isEmpty else { throw RemoteConversationError.unavailable }
+            guard !chunk.isEmpty else { throw failure("process exited before turn completion") }
             buffered.append(chunk)
         }
     }
