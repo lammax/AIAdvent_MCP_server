@@ -187,6 +187,16 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(visible.map(\.id), [successorID])
         let validated = try await catalog.validate(agent: "codex", project: path, id: successorID)
         XCTAssertEqual(validated.id, successorID)
+
+        let retiredCatalog = AgentBridgeConversationCatalog(
+            reader: TestConversationReader(rows: [
+                RemoteConversation(id: oldID, title: "Large visible chat", project: path, updatedAt: 1, busy: false)
+            ]),
+            repository: bridgeRepository,
+            projectRegistry: RemoteProjectRegistry(projects: [RemoteProject(name: "Test", path: path)])
+        )
+        let validatedRetired = try await retiredCatalog.validate(agent: "codex", project: path, id: oldID)
+        XCTAssertEqual(validatedRetired.id, oldID)
     }
 
     func testClaudeUsesOpenCursorChatNamesAndKeepsUnopenedProjects() async throws {

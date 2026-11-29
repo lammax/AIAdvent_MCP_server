@@ -83,7 +83,27 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
     }
 
     public func validate(agent: String, project: String, id: String) async throws -> RemoteConversation {
-        guard let target = try await list(agent: agent, project: project).first(where: { $0.id == id }) else {
+        if let target = try await list(agent: agent, project: project).first(where: { $0.id == id }) {
+            return target
+        }
+
+        // A project binding may intentionally keep using the visible Desktop chat
+        // after the bridge has recorded it as retired. The public list hides retired
+        // chats so they are not selected as a new default, but rejecting an explicit
+        // persisted binding makes every next MAX request fail with HTTP 409. Re-read
+        // only that retired ID and keep the normal project/path checks in place.
+        let projects = await projectRegistry.projects()
+        let canonical = try await projectRegistry.resolve(project)
+        let retired = try await repository.retiredConversationSessionIDs(agent: agent, project: canonical)
+        guard retired.contains(id) else { throw RemoteConversationError.missing }
+        let registered = projects.first {
+            URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().standardizedFileURL.path == canonical
+        }
+        let paths = Set(([canonical] + (registered?.chatPaths ?? [])).filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path })
+        let known = try await repository.conversationSessionIDs(agent: agent, project: canonical)
+        guard let target = try await reader.list(agent: agent, projects: paths.sorted(), knownRemoteIDs: Set(known))
+            .first(where: { $0.id == id && paths.contains($0.project) }) else {
             throw RemoteConversationError.missing
         }
         return target
