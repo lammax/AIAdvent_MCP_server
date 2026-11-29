@@ -26,7 +26,7 @@ struct CodexAppServerRunner: Sendable {
             let errorPipe = Pipe()
             process.executableURL = URL(fileURLWithPath: executable)
             process.arguments = ["app-server"]
-                + Self.gitPermissionOverrides(directory: directory)
+                + Self.gitPermissionOverrides(directory: directory).flatMap { ["-c", $0] }
                 + ["-c", "approval_policy=\"never\"", "-c", "mcp_servers.remote.required=true"]
                 + RemoteCodexMCPConfiguration.overrides(
                     serverPath: mcpServerPath,
