@@ -2972,8 +2972,8 @@ final class RemoteTests: XCTestCase {
                 1) printf '%s\\n' '{"id":1,"result":{}}' ;;
                 3) printf '%s\\n' '{"id":2,"result":{"thread":{"id":"\(id)"}}}' ;;
                 4)
-                  printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
                   printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"\(id)","turn":{"id":"turn","status":"completed","items":[{"type":"agentMessage","text":"Visible"}]}}}'
+                  printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
                   ;;
               esac
             done

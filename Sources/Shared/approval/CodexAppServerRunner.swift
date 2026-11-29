@@ -109,13 +109,6 @@ struct CodexAppServerRunner: Sendable {
                     "input": [["type": "text", "text": prompt]],
                 ],
             ], to: inputPipe.fileHandleForWriting)
-            let turnStarted = try Self.response(
-                id: 3,
-                from: outputPipe.fileHandleForReading,
-                buffered: &buffered
-            )
-            try Self.requireSuccess(turnStarted)
-
             let turn = try Self.completedTurn(
                 threadID: sessionID,
                 from: outputPipe.fileHandleForReading,
@@ -202,6 +195,11 @@ struct CodexAppServerRunner: Sendable {
                 let line = Data(buffered[..<newline])
                 buffered.removeSubrange(...newline)
                 guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    continue
+                }
+                if let responseID = (message["id"] as? Int) ?? (message["id"] as? NSNumber)?.intValue,
+                   responseID == 3 {
+                    try requireSuccess(message)
                     continue
                 }
                 guard message["method"] as? String == "turn/completed",
