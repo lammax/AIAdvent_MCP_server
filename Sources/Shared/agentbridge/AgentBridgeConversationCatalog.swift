@@ -64,6 +64,7 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
                     project: canonical,
                     updatedAt: $0.retiredAt,
                     busy: false,
+                    open: false,
                     // A successor created by the old bridge was classified as
                     // `remote`, so Codex Desktop does not list it. Force one
                     // migration run after the fix; the new successor is then

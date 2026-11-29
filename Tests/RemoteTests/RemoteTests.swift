@@ -572,6 +572,72 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(retired, [oldID])
     }
 
+    func testEnergyBotRotatesHiddenContinuationWithoutWaitingForQueueOwner() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let oldID = UUID().uuidString, newID = UUID().uuidString, jobID = UUID()
+        let script = fixture.directory.appendingPathComponent("hidden-continuation-probe")
+        let promptLog = fixture.directory.appendingPathComponent("hidden-continuation-prompts")
+        try """
+        #!/bin/sh
+        case "$1" in
+          queue) exit 9 ;;
+          exec)
+            output=''
+            prompt=''
+            while [ "$#" -gt 0 ]; do
+              if [ "$1" = '--output-last-message' ]; then shift; output="$1"; fi
+              prompt="$1"
+              shift
+            done
+            printf '%s\\n' "$prompt" >> "\(promptLog.path)"
+            case "$prompt" in
+              *"persisted history exceeded 25 MiB"*)
+                printf '%s' 'CURRENT IMPORTANT SUMMARY' > "$output"
+                printf '%s\\n' '{"type":"thread.started","thread_id":"\(oldID)"}'
+                ;;
+              *)
+                printf '%s' 'Rotated answer' > "$output"
+                printf '%s\\n' '{"type":"thread.started","thread_id":"\(newID)"}'
+                ;;
+            esac
+            exit 0
+            ;;
+        esac
+        exit 8
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let project = RemoteProject(name: "Test", path: path)
+        let job = RemoteClaudeJob(id: jobID, prompt: "Do the current task", workingDirectory: path,
+                                  status: .queued, sessionID: oldID, createdAt: Date(), agent: "codex")
+        try await fixture.repository.createClaudeJob(job)
+        let claimed = try await fixture.repository.claimNextClaudeJob(startedAt: Date())
+        let running = try XCTUnwrap(claimed)
+        let catalog = RemoteConversationCatalog(
+            reader: TestConversationReader(rows: [
+                .init(id: oldID, title: "Продолжение чата", project: path, updatedAt: 1, busy: false,
+                      open: false, historyBytes: RemoteAgentRunner.codexRotationThresholdBytes + 1)
+            ]),
+            repository: fixture.repository,
+            projects: [project]
+        )
+        let runner = RemoteAgentRunner(
+            claude: ClaudeCLIRunner(executablePath: script.path), codexPath: script.path,
+            projects: [project], conversations: catalog, repository: fixture.repository,
+            newThreadSource: "cli"
+        )
+
+        let result = try await runner.run(job: running)
+
+        XCTAssertEqual(result, .init(response: "Rotated answer", sessionID: newID))
+        let prompts = try String(contentsOf: promptLog, encoding: .utf8)
+        XCTAssertTrue(prompts.contains("persisted history exceeded 25 MiB"))
+        XCTAssertTrue(prompts.contains("Do the current task"))
+        let retired = try await fixture.repository.retiredConversationSessionIDs(agent: "codex", project: path)
+        XCTAssertEqual(retired, [oldID])
+    }
+
     func testDispatchedCodexJobResumesCollectionAfterRestartWithoutReplay() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }

@@ -253,16 +253,30 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
            let selectedConversation,
            (job.forceRotation || (job.automaticRotation && selectedConversation.historyBytes.map({ $0 > Self.codexRotationThresholdBytes }) == true)) {
             guard let repository else { throw RemoteConversationError.unavailable }
-            let summary = try await RemoteCodexQueueRunner(
-                codexPath: codexPath,
-                mcpServerPath: mcpServerPath,
-                mcpDatabasePath: mcpDatabasePath,
-                repository: repository
-            ).run(
-                job: job,
-                directory: directory,
-                prompt: Self.rotationSummaryPrompt(jobID: job.id, directory: directory)
-            ).response
+            let summaryPrompt = Self.rotationSummaryPrompt(jobID: job.id, directory: directory)
+            let summary: String
+            if selectedConversation.open == false {
+                // EnergyBot may expose a continuation created by an earlier bridge
+                // release. It has no Desktop owner, so `codex queue` would wait
+                // forever for a writer that cannot consume the queued turn.
+                summary = try await runCodexThread(
+                    job: job,
+                    directory: directory,
+                    prompt: summaryPrompt,
+                    resumeSessionID: retiredSessionID
+                ).response
+            } else {
+                summary = try await RemoteCodexQueueRunner(
+                    codexPath: codexPath,
+                    mcpServerPath: mcpServerPath,
+                    mcpDatabasePath: mcpDatabasePath,
+                    repository: repository
+                ).run(
+                    job: job,
+                    directory: directory,
+                    prompt: summaryPrompt
+                ).response
+            }
             let rotatedPrompt = job.rotationOnly
                 ? Self.rotationOnlyCodexPrompt(job: job, directory: directory, summary: summary)
                 : Self.rotatedCodexPrompt(job: job, directory: directory, summary: summary)
