@@ -61,6 +61,9 @@ struct CodexAppServerRunner: Sendable {
                         "title": "Codex",
                         "version": "0.171.0",
                     ],
+                    "capabilities": [
+                        "experimentalApi": true,
+                    ],
                 ],
             ], to: inputPipe.fileHandleForWriting)
             let initialized = try Self.response(
@@ -73,17 +76,41 @@ struct CodexAppServerRunner: Sendable {
             try Self.requireSuccess(initialized)
             try Self.send(["method": "initialized", "params": [:]], to: inputPipe.fileHandleForWriting)
 
+            var projectID: String?
             try Self.send([
                 "id": 2,
+                "method": "project/list",
+                "params": [:],
+            ], to: inputPipe.fileHandleForWriting)
+            let projects = try Self.response(
+                id: 2,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered,
+                process: process,
+                error: errorPipe.fileHandleForReading
+            )
+            if projects["error"] == nil {
+                projectID = Self.projectID(for: directory, in: projects)
+            }
+
+            // projectId is an experimental app-server field. Passing it is
+            // what makes a bridge-created chat appear under the matching
+            // Codex Desktop project instead of only in global history.
+            var threadParams = [
+                "cwd": directory,
+                "ephemeral": false,
+                "threadSource": "user",
+            ] as [String: Any]
+            if let projectID {
+                threadParams["projectId"] = projectID
+            }
+            try Self.send([
+                "id": 3,
                 "method": "thread/start",
-                "params": [
-                    "cwd": directory,
-                    "ephemeral": false,
-                    "threadSource": "user",
-                ],
+                "params": threadParams,
             ], to: inputPipe.fileHandleForWriting)
             let started = try Self.response(
-                id: 2,
+                id: 3,
                 from: outputPipe.fileHandleForReading,
                 buffered: &buffered,
                 process: process,
@@ -107,7 +134,7 @@ struct CodexAppServerRunner: Sendable {
             }
 
             try Self.send([
-                "id": 3,
+                "id": 4,
                 "method": "turn/start",
                 "params": [
                     "threadId": sessionID,
@@ -155,6 +182,23 @@ struct CodexAppServerRunner: Sendable {
             }
         }
         return RemoteCodexPermissions.overrides(gitHosts: hosts)
+    }
+
+    private static func projectID(for directory: String, in response: [String: Any]) -> String? {
+        guard let result = response["result"] as? [String: Any],
+              let projects = result["data"] as? [[String: Any]] else { return nil }
+        let target = URL(fileURLWithPath: directory).resolvingSymlinksInPath().standardizedFileURL.path
+        for project in projects {
+            guard let id = project["id"] as? String,
+                  let roots = project["roots"] as? [[String: Any]] else { continue }
+            if roots.contains(where: { root in
+                guard let path = root["path"] as? String else { return false }
+                return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path == target
+            }) {
+                return id
+            }
+        }
+        return nil
     }
 
     private static func send(_ message: [String: Any], to input: FileHandle) throws {

@@ -2970,10 +2970,12 @@ final class RemoteTests: XCTestCase {
               count=$((count + 1))
               case "$count" in
                 1) printf '%s\\n' '{"id":1,"result":{}}' ;;
-                3) printf '%s\\n' '{"id":2,"result":{"thread":{"id":"\(id)"}}}' ;;
+                3) printf '%s\\n' '{"id":2,"result":{"data":[{"id":"project-id","roots":[{"path":"\(path)"}]}]}}' ;;
                 4)
+                  printf '%s\\n' '{"id":3,"result":{"thread":{"id":"\(id)","projectId":"project-id"}}}' ;;
+                5)
                   printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"\(id)","turn":{"id":"turn","status":"completed","items":[{"type":"agentMessage","text":"Visible"}]}}}'
-                  printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
+                  printf '%s\\n' '{"id":4,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
                   ;;
               esac
             done
