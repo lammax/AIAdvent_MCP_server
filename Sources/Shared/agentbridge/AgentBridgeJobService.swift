@@ -12,6 +12,7 @@ public actor AgentBridgeJobService {
     private let repository: any AgentBridgeJobRepository
     private let runner: any RemoteClaudeJobRunning
     private let workingDirectory: String
+    private let executionTimeout: TimeInterval
     /// A worker never exits once started: idle scopes just poll at low frequency,
     /// which keeps this map race-free (no stop/restart dance around a shrinking set
     /// of keys racing a concurrent submit for that same key).
@@ -21,11 +22,13 @@ public actor AgentBridgeJobService {
     public init(
         repository: any AgentBridgeJobRepository,
         runner: any RemoteClaudeJobRunning,
-        workingDirectory: String
+        workingDirectory: String,
+        executionTimeout: TimeInterval = 300
     ) {
         self.repository = repository
         self.runner = runner
         self.workingDirectory = workingDirectory
+        self.executionTimeout = max(1, executionTimeout)
     }
 
     public func start() async throws {
@@ -101,7 +104,14 @@ public actor AgentBridgeJobService {
                 }
                 do {
                     let runner = self.runner
-                    let run = Task { @concurrent in try await runner.run(job: job) }
+                    let timeout = self.executionTimeout
+                    let run = Task { @concurrent in
+                        try await Self.runWithTimeout(
+                            runner: runner,
+                            job: job,
+                            timeout: timeout
+                        )
+                    }
                     activeRuns[job.id] = run
                     defer { activeRuns[job.id] = nil }
                     let result = try await run.value
@@ -128,5 +138,25 @@ public actor AgentBridgeJobService {
             }
         }
         activeWorkers[scope] = nil
+    }
+
+    private static func runWithTimeout(
+        runner: any RemoteClaudeJobRunning,
+        job: RemoteClaudeJob,
+        timeout: TimeInterval
+    ) async throws -> RemoteClaudeJobResult {
+        try await withThrowingTaskGroup(of: RemoteClaudeJobResult.self) { group in
+            group.addTask {
+                try await runner.run(job: job)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(timeout))
+                throw RemoteClaudeJobError.processFailed(
+                    "Remote job exceeded the \(Int(timeout)) second timeout."
+                )
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
     }
 }

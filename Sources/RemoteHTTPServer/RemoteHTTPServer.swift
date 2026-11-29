@@ -131,7 +131,8 @@ enum RemoteHTTPServer {
                     repository: bridgeJobRepository,
                     newThreadSource: "desktop"
                 ),
-                workingDirectory: configuration.claudeWorkingDirectory
+                workingDirectory: configuration.claudeWorkingDirectory,
+                executionTimeout: configuration.timeout
             )
             try await bridgeJobService.start()
             configureRemoteBridgeHTTPRoutes(
