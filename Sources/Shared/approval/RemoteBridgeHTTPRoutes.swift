@@ -293,7 +293,11 @@ public func configureRemoteBridgeHTTPRoutes(
             guard let project else {
                 throw Abort(.badRequest, reason: "A registered project is required.")
             }
-            return try await conversations.list(agent: agent, project: project).map(RemoteBridgeConversationResponse.init)
+            let includeRetired = request.query[Bool.self, at: "include_retired"] ?? false
+            let rows = includeRetired
+                ? try await conversations.listIncludingRetired(agent: agent, project: project)
+                : try await conversations.list(agent: agent, project: project)
+            return rows.map(RemoteBridgeConversationResponse.init)
         } catch let error as RemoteConversationError {
             switch error {
             case .unavailable:

@@ -18,8 +18,15 @@ public protocol AgentBridgeConversationRepository: Sendable {
 
 public protocol AgentBridgeConversationCatalogReading: Sendable {
     func list(agent: String, project: String) async throws -> [RemoteConversation]
+    func listIncludingRetired(agent: String, project: String) async throws -> [RemoteConversation]
     func validate(agent: String, project: String, id: String) async throws -> RemoteConversation
     func openClaudeProjectChoices() async throws -> [RemoteProjectChoice]
+}
+
+public extension AgentBridgeConversationCatalogReading {
+    func listIncludingRetired(agent: String, project: String) async throws -> [RemoteConversation] {
+        try await list(agent: agent, project: project)
+    }
 }
 
 extension RemoteConversationCatalog: AgentBridgeConversationCatalogReading {}
@@ -43,6 +50,14 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
     }
 
     public func list(agent: String, project: String) async throws -> [RemoteConversation] {
+        try await list(agent: agent, project: project, includeRetired: false)
+    }
+
+    public func listIncludingRetired(agent: String, project: String) async throws -> [RemoteConversation] {
+        try await list(agent: agent, project: project, includeRetired: true)
+    }
+
+    private func list(agent: String, project: String, includeRetired: Bool) async throws -> [RemoteConversation] {
         guard ["codex", "claude"].contains(agent) else {
             throw RemoteConversationError.unavailable
         }
@@ -73,7 +88,7 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
                 )
             }
         var result = try await reader.list(agent: agent, projects: paths.sorted(), knownRemoteIDs: Set(known)).filter {
-            UUID(uuidString: $0.id) != nil && paths.contains($0.project) && !retired.contains($0.id)
+            UUID(uuidString: $0.id) != nil && paths.contains($0.project) && (includeRetired || !retired.contains($0.id))
         }
         let existingIDs = Set(result.map(\.id))
         result.append(contentsOf: successors.filter { !existingIDs.contains($0.id) })
