@@ -2955,6 +2955,45 @@ final class RemoteTests: XCTestCase {
         )
     }
 
+    func testEnergyBotDesktopModeUsesVisibleAppServerThread() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let script = fixture.directory.appendingPathComponent("desktop-thread")
+        let id = UUID().uuidString
+        try """
+        #!/bin/sh
+        case "$1" in
+          app-server)
+            count=0
+            while IFS= read -r line; do
+              count=$((count + 1))
+              case "$count" in
+                1) printf '%s\\n' '{"id":1,"result":{}}' ;;
+                3) printf '%s\\n' '{"id":2,"result":{"thread":{"id":"\(id)"}}}' ;;
+                4)
+                  printf '%s\\n' '{"id":3,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
+                  printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"\(id)","turn":{"id":"turn","status":"completed","items":[{"type":"agentMessage","text":"Visible"}]}}}'
+                  ;;
+              esac
+            done
+            ;;
+        esac
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let project = RemoteProject(name: "Test", path: path)
+        let job = RemoteClaudeJob(id: UUID(), prompt: "Visible", workingDirectory: path,
+                                  status: .running, createdAt: Date(), agent: "codex")
+        let runner = RemoteAgentRunner(
+            claude: ClaudeCLIRunner(executablePath: script.path), codexPath: script.path,
+            projects: [project], newThreadSource: "desktop"
+        )
+
+        let result = try await runner.run(job: job)
+
+        XCTAssertEqual(result, .init(response: "Visible", sessionID: id))
+    }
+
     private func makeApplication(
         service: ApprovalService,
         token: String,

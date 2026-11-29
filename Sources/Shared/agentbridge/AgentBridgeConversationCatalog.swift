@@ -68,7 +68,7 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
                     // A successor created by the old bridge was classified as
                     // `remote`, so Codex Desktop does not list it. Force one
                     // migration run after the fix; the new successor is then
-                    // created with `cli` and becomes visible in the project.
+                    // created through the Desktop app-server and becomes visible.
                     historyBytes: RemoteAgentRunner.codexRotationThresholdBytes + 1
                 )
             }

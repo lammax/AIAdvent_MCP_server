@@ -205,9 +205,9 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
     public let projectRegistry: RemoteProjectRegistry?
     public let conversations: (any AgentBridgeConversationCatalogReading)?
     public let repository: (any RemoteClaudeJobRepository)?
-    /// Source classification for chats created by this runner. The original
-    /// Remote keeps `remote`; EnergyBot's bridge uses `cli` so rotated chats
-    /// remain visible in Codex Desktop.
+    /// Creation mode for chats created by this runner. The original Remote
+    /// keeps `remote`; EnergyBot's bridge uses `desktop` so new chats are
+    /// registered by Codex Desktop.
     public let newThreadSource: String
 
     public init(claude: ClaudeCLIRunner, codexPath: String, mcpServerPath: String? = nil,
@@ -329,6 +329,19 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
         resumeSessionID: String? = nil,
         retiredSessionID: String? = nil
     ) async throws -> RemoteClaudeJobResult {
+        if resumeSessionID == nil, newThreadSource == "desktop" {
+            return try await CodexAppServerRunner(
+                executable: codexPath,
+                mcpServerPath: mcpServerPath,
+                mcpDatabasePath: mcpDatabasePath
+            ).run(
+                job: job,
+                directory: directory,
+                prompt: prompt,
+                retiredSessionID: retiredSessionID,
+                repository: repository
+            )
+        }
         let cancellation = RemoteProcessCancellation()
         let work = Task.detached {
             let outputDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("remote-codex-\(UUID())")

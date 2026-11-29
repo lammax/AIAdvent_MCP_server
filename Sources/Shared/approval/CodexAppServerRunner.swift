@@ -1,0 +1,229 @@
+import Foundation
+
+/// Runs EnergyBot's new Codex chats through the Desktop-compatible app-server API.
+///
+/// `codex exec` can create a valid transcript, but it is classified as an exec
+/// session and is not registered by the Codex Desktop sidebar. The app-server
+/// handshake with the Desktop client identity creates the same kind of visible
+/// chat while keeping the work fully non-interactive for the bridge.
+struct CodexAppServerRunner: Sendable {
+    let executable: String
+    let mcpServerPath: String?
+    let mcpDatabasePath: String?
+
+    func run(
+        job: RemoteClaudeJob,
+        directory: String,
+        prompt: String,
+        retiredSessionID: String?,
+        repository: (any RemoteClaudeJobRepository)?
+    ) async throws -> RemoteClaudeJobResult {
+        let cancellation = RemoteProcessCancellation()
+        let work = Task.detached {
+            let process = Process()
+            let inputPipe = Pipe()
+            let outputPipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = ["app-server"]
+                + Self.gitPermissionOverrides(directory: directory)
+                + ["-c", "approval_policy=\"never\"", "-c", "mcp_servers.remote.required=true"]
+                + RemoteCodexMCPConfiguration.overrides(
+                    serverPath: mcpServerPath,
+                    databasePath: mcpDatabasePath
+                )
+                + ["--listen", "stdio://"]
+            process.currentDirectoryURL = URL(fileURLWithPath: directory)
+            process.standardInput = inputPipe
+            process.standardOutput = outputPipe
+            process.standardError = FileHandle.nullDevice
+            var environment = ProcessInfo.processInfo.environment
+            environment["REMOTE_MESSAGE_CHANNEL"] = "web"
+            process.environment = environment
+            try process.run()
+            let processID = process.processIdentifier
+            await cancellation.register(processID: processID)
+            defer { Task { @concurrent in await cancellation.unregister(processID: processID) } }
+            defer {
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                    process.waitUntilExit()
+                }
+            }
+
+            var buffered = Data()
+            try Self.send([
+                "id": 1,
+                "method": "initialize",
+                "params": [
+                    "clientInfo": [
+                        "name": "Codex Desktop",
+                        "title": "Codex",
+                        "version": "0.171.0",
+                    ],
+                ],
+            ], to: inputPipe.fileHandleForWriting)
+            let initialized = try Self.response(
+                id: 1,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered
+            )
+            try Self.requireSuccess(initialized)
+            try Self.send(["method": "initialized", "params": [:]], to: inputPipe.fileHandleForWriting)
+
+            try Self.send([
+                "id": 2,
+                "method": "thread/start",
+                "params": [
+                    "cwd": directory,
+                    "ephemeral": false,
+                    "threadSource": "user",
+                ],
+            ], to: inputPipe.fileHandleForWriting)
+            let started = try Self.response(
+                id: 2,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered
+            )
+            try Self.requireSuccess(started)
+            guard let thread = (started["result"] as? [String: Any])?["thread"] as? [String: Any],
+                  let sessionID = thread["id"] as? String,
+                  UUID(uuidString: sessionID) != nil else {
+                throw RemoteConversationError.unavailable
+            }
+            if let retiredSessionID {
+                guard let repository else { throw RemoteConversationError.unavailable }
+                try await repository.markCodexConversationRotated(
+                    jobID: job.id,
+                    project: directory,
+                    retiredSessionID: retiredSessionID,
+                    successorSessionID: sessionID,
+                    at: Date()
+                )
+            }
+
+            try Self.send([
+                "id": 3,
+                "method": "turn/start",
+                "params": [
+                    "threadId": sessionID,
+                    "input": [["type": "text", "text": prompt]],
+                ],
+            ], to: inputPipe.fileHandleForWriting)
+            let turnStarted = try Self.response(
+                id: 3,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered
+            )
+            try Self.requireSuccess(turnStarted)
+
+            let turn = try Self.completedTurn(
+                threadID: sessionID,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered
+            )
+            guard let items = turn["items"] as? [[String: Any]],
+                  let response = items.reversed().compactMap(Self.agentMessage).first,
+                  !response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw RemoteClaudeJobError.processFailed("Codex completed the turn without a response.")
+            }
+            try? inputPipe.fileHandleForWriting.close()
+            return RemoteClaudeJobResult(response: String(response.prefix(200_000)), sessionID: sessionID)
+        }
+        return try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+            Task { @concurrent in await cancellation.cancel() }
+        }
+    }
+
+    private static func gitPermissionOverrides(directory: String) -> [String] {
+        var hosts = Set<String>()
+        for flags in [["--all"], ["--push", "--all"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", directory, "remote", "get-url"] + flags + ["origin"]
+            let output = Pipe()
+            git.standardOutput = output
+            git.standardError = FileHandle.nullDevice
+            guard (try? git.run()) != nil else { continue }
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            git.waitUntilExit()
+            guard git.terminationStatus == 0 else { continue }
+            for remote in (String(data: data, encoding: .utf8) ?? "").split(separator: "\n") {
+                if let host = RemoteCodexPermissions.httpsGitHost(String(remote)) { hosts.insert(host) }
+            }
+        }
+        return RemoteCodexPermissions.overrides(gitHosts: hosts)
+    }
+
+    private static func send(_ message: [String: Any], to input: FileHandle) throws {
+        var data = try JSONSerialization.data(withJSONObject: message)
+        data.append(10)
+        try input.write(contentsOf: data)
+    }
+
+    private static func requireSuccess(_ message: [String: Any]) throws {
+        if let error = message["error"] as? [String: Any] {
+            let text = error["message"] as? String ?? "Codex app-server request failed."
+            throw RemoteClaudeJobError.processFailed(text)
+        }
+    }
+
+    private static func response(
+        id: Int,
+        from output: FileHandle,
+        buffered: inout Data
+    ) throws -> [String: Any] {
+        while true {
+            while let newline = buffered.firstIndex(of: 10) {
+                let line = Data(buffered[..<newline])
+                buffered.removeSubrange(...newline)
+                guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    continue
+                }
+                let responseID = (message["id"] as? Int) ?? (message["id"] as? NSNumber)?.intValue
+                if responseID == id { return message }
+            }
+            guard buffered.count < 10_000_000 else { throw RemoteConversationError.unavailable }
+            let chunk = output.availableData
+            guard !chunk.isEmpty else { throw RemoteConversationError.unavailable }
+            buffered.append(chunk)
+        }
+    }
+
+    private static func completedTurn(
+        threadID: String,
+        from output: FileHandle,
+        buffered: inout Data
+    ) throws -> [String: Any] {
+        while true {
+            while let newline = buffered.firstIndex(of: 10) {
+                let line = Data(buffered[..<newline])
+                buffered.removeSubrange(...newline)
+                guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    continue
+                }
+                guard message["method"] as? String == "turn/completed",
+                      let params = message["params"] as? [String: Any],
+                      params["threadId"] as? String == threadID,
+                      let turn = params["turn"] as? [String: Any] else { continue }
+                if let error = turn["error"] as? [String: Any],
+                   let text = error["message"] as? String {
+                    throw RemoteClaudeJobError.processFailed(text)
+                }
+                return turn
+            }
+            guard buffered.count < 10_000_000 else { throw RemoteConversationError.unavailable }
+            let chunk = output.availableData
+            guard !chunk.isEmpty else { throw RemoteConversationError.unavailable }
+            buffered.append(chunk)
+        }
+    }
+
+    private static func agentMessage(_ item: [String: Any]) -> String? {
+        guard item["type"] as? String == "agentMessage",
+              let text = item["text"] as? String else { return nil }
+        return text
+    }
+}
