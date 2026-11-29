@@ -164,7 +164,7 @@ struct CodexAppServerRunner: Sendable {
     }
 
     private static func failure(_ stage: String) -> RemoteClaudeJobError {
-        RemoteClaudeJobError.processFailed("Codex app-server failed: \\(stage).")
+        RemoteClaudeJobError.processFailed("Codex app-server failed: \(stage).")
     }
 
     private static func response(
