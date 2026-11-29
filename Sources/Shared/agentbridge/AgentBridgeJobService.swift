@@ -35,7 +35,7 @@ public actor AgentBridgeJobService {
         }
     }
 
-    public func submit(prompt: String, now: Date = Date(), agent: String = "claude", project: String? = nil, fromWeb: Bool = false, sessionID: String? = nil, idempotencyKey: String? = nil, forceRotation: Bool = false, automaticRotation: Bool = true, rotationOnly: Bool = false) async throws -> RemoteClaudeJob {
+    public func submit(prompt: String, now: Date = Date(), agent: String = "claude", project: String? = nil, fromWeb: Bool = false, sessionID: String? = nil, idempotencyKey: String? = nil, forceRotation: Bool = false, automaticRotation: Bool = false, rotationOnly: Bool = false) async throws -> RemoteClaudeJob {
         let normalizedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedPrompt.isEmpty else { throw RemoteClaudeJobError.emptyPrompt }
         guard normalizedPrompt.count <= Self.maximumPromptLength else {

@@ -1089,7 +1089,7 @@ public actor SQLiteApprovalRepository: ApprovalRepository, RemoteClaudeJobReposi
         migrator.registerMigration("addRemoteChatRotationControls") { db in
             try db.alter(table: "remote_claude_jobs") { table in
                 table.add(column: "force_rotation", .boolean).notNull().defaults(to: false)
-                table.add(column: "automatic_rotation", .boolean).notNull().defaults(to: true)
+				table.add(column: "automatic_rotation", .boolean).notNull().defaults(to: false)
                 table.add(column: "rotation_only", .boolean).notNull().defaults(to: false)
             }
         }

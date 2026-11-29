@@ -554,7 +554,8 @@ final class RemoteTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let project = RemoteProject(name: "Test", path: path)
         let job = RemoteClaudeJob(id: jobID, prompt: "Do the current task", workingDirectory: path,
-                                  status: .queued, sessionID: oldID, createdAt: Date(), agent: "codex")
+                                  status: .queued, sessionID: oldID, createdAt: Date(), agent: "codex",
+                                  automaticRotation: true)
         try await fixture.repository.createClaudeJob(job)
         let claimed = try await fixture.repository.claimNextClaudeJob(startedAt: Date())
         let running = try XCTUnwrap(claimed)
@@ -620,7 +621,8 @@ final class RemoteTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let project = RemoteProject(name: "Test", path: path)
         let job = RemoteClaudeJob(id: jobID, prompt: "Do the current task", workingDirectory: path,
-                                  status: .queued, sessionID: oldID, createdAt: Date(), agent: "codex")
+                                  status: .queued, sessionID: oldID, createdAt: Date(), agent: "codex",
+                                  automaticRotation: true)
         try await fixture.repository.createClaudeJob(job)
         let claimed = try await fixture.repository.claimNextClaudeJob(startedAt: Date())
         let running = try XCTUnwrap(claimed)

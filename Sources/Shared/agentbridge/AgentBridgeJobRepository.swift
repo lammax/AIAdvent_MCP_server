@@ -91,7 +91,7 @@ public actor SQLiteAgentBridgeJobRepository: AgentBridgeJobRepository {
                 table.column("history_hidden_at", .double)
                 table.column("idempotency_key", .text)
                 table.column("force_rotation", .boolean).notNull().defaults(to: false)
-                table.column("automatic_rotation", .boolean).notNull().defaults(to: true)
+                table.column("automatic_rotation", .boolean).notNull().defaults(to: false)
                 table.column("rotation_only", .boolean).notNull().defaults(to: false)
             }
             try db.create(

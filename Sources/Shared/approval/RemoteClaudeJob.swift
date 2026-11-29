@@ -41,7 +41,7 @@ public struct RemoteClaudeJob: Codable, Sendable, Equatable {
         agent: String = "claude",
         idempotencyKey: String? = nil,
         forceRotation: Bool = false,
-        automaticRotation: Bool = true,
+        automaticRotation: Bool = false,
         rotationOnly: Bool = false
     ) {
         self.id = id

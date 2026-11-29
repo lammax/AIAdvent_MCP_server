@@ -425,7 +425,7 @@ public func configureRemoteBridgeHTTPRoutes(
                 sessionID: threadID,
 				idempotencyKey: idempotencyKey,
                 forceRotation: body.forceRotation ?? false,
-                automaticRotation: body.automaticRotation ?? true,
+                automaticRotation: body.automaticRotation ?? false,
                 rotationOnly: body.rotationOnly ?? false
             )
             return try await response(for: job)
