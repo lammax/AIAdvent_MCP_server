@@ -159,6 +159,35 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(visible.isEmpty)
     }
 
+    func testAgentBridgeCatalogPromotesContinuationForRetiredConversation() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let bridgeRepository = try SQLiteAgentBridgeJobRepository(
+            path: fixture.directory.appendingPathComponent("agent-bridge.sqlite").path
+        )
+        let oldID = UUID().uuidString
+        let successorID = UUID().uuidString
+        let job = RemoteClaudeJob(
+            id: UUID(), prompt: "Rotate", workingDirectory: path, status: .running,
+            sessionID: oldID, createdAt: Date(), agent: "codex"
+        )
+        try await bridgeRepository.createClaudeJob(job)
+        _ = try await bridgeRepository.claimNextClaudeJob(startedAt: Date())
+        try await bridgeRepository.markCodexConversationRotated(
+            jobID: job.id, project: path, retiredSessionID: oldID,
+            successorSessionID: successorID, at: Date()
+        )
+        let catalog = AgentBridgeConversationCatalog(
+            reader: TestConversationReader(rows: []),
+            repository: bridgeRepository,
+            projectRegistry: RemoteProjectRegistry(projects: [RemoteProject(name: "Test", path: path)])
+        )
+        let visible = try await catalog.list(agent: "codex", project: path)
+        XCTAssertEqual(visible.map(\.id), [successorID])
+        XCTAssertEqual(try await catalog.validate(agent: "codex", project: path, id: successorID).id, successorID)
+    }
+
     func testClaudeUsesOpenCursorChatNamesAndKeepsUnopenedProjects() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }

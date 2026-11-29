@@ -114,7 +114,7 @@ enum RemoteHTTPServer {
                 .appendingPathComponent("agent-bridge-jobs.sqlite")
                 .path
             let bridgeJobRepository = try SQLiteAgentBridgeJobRepository(path: bridgeJobsPath)
-            let bridgeConversations = RemoteConversationCatalog(
+            let bridgeConversations = AgentBridgeConversationCatalog(
                 reader: RemoteCLIConversationsReader(codexPath: codexPath, claudePath: configuration.claudeExecutablePath),
                 repository: bridgeJobRepository, projectRegistry: projectRegistry
             )

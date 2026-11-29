@@ -7,9 +7,10 @@ import GRDB
 /// `SQLiteApprovalRepository`: EnergyBot's bridge gets its own job table and its own
 /// migrator, so nothing here can change behavior for the existing Remote approval
 /// system, which keeps using `SQLiteApprovalRepository` untouched.
-public protocol AgentBridgeJobRepository: RemoteClaudeJobRepository {
+public protocol AgentBridgeJobRepository: RemoteClaudeJobRepository, AgentBridgeConversationRepository {
     func claimNextClaudeJob(startedAt: Date, scopedTo scope: RemoteClaudeJobScope) async throws -> RemoteClaudeJob?
     func distinctQueuedJobScopes() async throws -> [RemoteClaudeJobScope]
+    func retiredConversationSuccessors(agent: String, project: String) async throws -> [RetiredConversationSuccessor]
 }
 
 /// Scopes job claiming to one independently-schedulable lane. Codex serializes at the
@@ -182,6 +183,21 @@ public actor SQLiteAgentBridgeJobRepository: AgentBridgeJobRepository {
                 sql: "SELECT session_id FROM agent_bridge_retired_conversations WHERE agent = ? AND project = ?",
                 arguments: [agent, project]
             ))
+        }
+    }
+
+    public func retiredConversationSuccessors(agent: String, project: String) async throws -> [RetiredConversationSuccessor] {
+        try await dbQueue.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT successor_session_id, retired_at FROM agent_bridge_retired_conversations WHERE agent = ? AND project = ? ORDER BY retired_at DESC",
+                arguments: [agent, project]
+            ).map {
+                RetiredConversationSuccessor(
+                    sessionID: $0["successor_session_id"],
+                    retiredAt: $0["retired_at"]
+                )
+            }
         }
     }
 

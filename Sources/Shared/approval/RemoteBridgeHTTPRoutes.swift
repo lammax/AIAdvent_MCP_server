@@ -192,7 +192,7 @@ public func configureRemoteBridgeHTTPRoutes(
     authorization: ApprovalHTTPAuthorization,
     projects: [RemoteProject],
     projectRegistry: RemoteProjectRegistry?,
-    conversations: RemoteConversationCatalog?,
+    conversations: (any AgentBridgeConversationCatalogReading)?,
     usage: RemoteUsageService? = nil,
     codexPath: String? = nil,
     codexHomePath: String? = nil,

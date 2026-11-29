@@ -203,13 +203,13 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
     public let mcpDatabasePath: String?
     public let projects: [RemoteProject]
     public let projectRegistry: RemoteProjectRegistry?
-    public let conversations: RemoteConversationCatalog?
+    public let conversations: (any AgentBridgeConversationCatalogReading)?
     public let repository: (any RemoteClaudeJobRepository)?
 
     public init(claude: ClaudeCLIRunner, codexPath: String, mcpServerPath: String? = nil,
                 mcpDatabasePath: String? = nil, projects: [RemoteProject],
                 projectRegistry: RemoteProjectRegistry? = nil,
-                conversations: RemoteConversationCatalog? = nil,
+                conversations: (any AgentBridgeConversationCatalogReading)? = nil,
                 repository: (any RemoteClaudeJobRepository)? = nil) {
         self.claude = claude
         self.codexPath = codexPath
