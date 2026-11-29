@@ -205,12 +205,17 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
     public let projectRegistry: RemoteProjectRegistry?
     public let conversations: (any AgentBridgeConversationCatalogReading)?
     public let repository: (any RemoteClaudeJobRepository)?
+    /// Source classification for chats created by this runner. The original
+    /// Remote keeps `remote`; EnergyBot's bridge uses `cli` so rotated chats
+    /// remain visible in Codex Desktop.
+    public let newThreadSource: String
 
     public init(claude: ClaudeCLIRunner, codexPath: String, mcpServerPath: String? = nil,
                 mcpDatabasePath: String? = nil, projects: [RemoteProject],
                 projectRegistry: RemoteProjectRegistry? = nil,
                 conversations: (any AgentBridgeConversationCatalogReading)? = nil,
-                repository: (any RemoteClaudeJobRepository)? = nil) {
+                repository: (any RemoteClaudeJobRepository)? = nil,
+                newThreadSource: String = "remote") {
         self.claude = claude
         self.codexPath = codexPath
         self.mcpServerPath = mcpServerPath
@@ -219,6 +224,7 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
         self.projectRegistry = projectRegistry
         self.conversations = conversations
         self.repository = repository
+        self.newThreadSource = newThreadSource
     }
 
     public func run(job: RemoteClaudeJob) async throws -> RemoteClaudeJobResult {
@@ -349,7 +355,7 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                     serverPath: mcpServerPath,
                     databasePath: mcpDatabasePath
                 )
-                + (resumeSessionID.map { ["resume", $0] } ?? ["--thread-source", "remote"])
+                + (resumeSessionID.map { ["resume", $0] } ?? ["--thread-source", newThreadSource])
                 + ["--skip-git-repo-check", "--json", "--output-last-message", outputURL.path,
                    "--", prompt]
             let pipe = Pipe()

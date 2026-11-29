@@ -185,7 +185,8 @@ final class RemoteTests: XCTestCase {
         )
         let visible = try await catalog.list(agent: "codex", project: path)
         XCTAssertEqual(visible.map(\.id), [successorID])
-        XCTAssertEqual(try await catalog.validate(agent: "codex", project: path, id: successorID).id, successorID)
+        let validated = try await catalog.validate(agent: "codex", project: path, id: successorID)
+        XCTAssertEqual(validated.id, successorID)
     }
 
     func testClaudeUsesOpenCursorChatNamesAndKeepsUnopenedProjects() async throws {
@@ -330,6 +331,40 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(invoked.contains("exec\n"))
         XCTAssertTrue(invoked.contains("resume\n\(id)\n"))
         XCTAssertFalse(invoked.contains("queue\n"))
+    }
+
+    func testEnergyBotRunnerCreatesCodexVisibleThreads() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let script = fixture.directory.appendingPathComponent("visible-thread")
+        let arguments = fixture.directory.appendingPathComponent("visible-thread-arguments")
+        let id = UUID().uuidString
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$@" > "\(arguments.path)"
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "--output-last-message" ]; then shift; output="$1"; fi
+          shift
+        done
+        printf '%s' 'Visible thread completed' > "$output"
+        printf '%s\\n' '{"type":"thread.started","thread_id":"\(id)"}'
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let project = RemoteProject(name: "Test", path: path)
+        let job = RemoteClaudeJob(id: UUID(), prompt: "Create visible chat", workingDirectory: path,
+                                  status: .running, createdAt: Date(), agent: "codex")
+        let runner = RemoteAgentRunner(
+            claude: ClaudeCLIRunner(executablePath: script.path), codexPath: script.path,
+            projects: [project], newThreadSource: "cli"
+        )
+
+        let result = try await runner.run(job: job)
+
+        XCTAssertEqual(result, .init(response: "Visible thread completed", sessionID: id))
+        let invoked = try String(contentsOf: arguments, encoding: .utf8)
+        XCTAssertTrue(invoked.contains("--thread-source\ncli\n"), invoked)
+        XCTAssertFalse(invoked.contains("--thread-source\nremote\n"))
     }
 
     func testResumedRunnerUsesPinnedSessionAndRejectsBusyOwner() async throws {

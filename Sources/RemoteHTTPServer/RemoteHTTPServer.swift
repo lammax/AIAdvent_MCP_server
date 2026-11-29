@@ -128,7 +128,8 @@ enum RemoteHTTPServer {
                     projects: projects,
                     projectRegistry: projectRegistry,
                     conversations: bridgeConversations,
-                    repository: bridgeJobRepository
+                    repository: bridgeJobRepository,
+                    newThreadSource: "cli"
                 ),
                 workingDirectory: configuration.claudeWorkingDirectory
             )

@@ -63,7 +63,12 @@ public actor AgentBridgeConversationCatalog: AgentBridgeConversationCatalogReadi
                     title: "Продолжение чата",
                     project: canonical,
                     updatedAt: $0.retiredAt,
-                    busy: false
+                    busy: false,
+                    // A successor created by the old bridge was classified as
+                    // `remote`, so Codex Desktop does not list it. Force one
+                    // migration run after the fix; the new successor is then
+                    // created with `cli` and becomes visible in the project.
+                    historyBytes: RemoteAgentRunner.codexRotationThresholdBytes + 1
                 )
             }
         var result = try await reader.list(agent: agent, projects: paths.sorted(), knownRemoteIDs: Set(known)).filter {
