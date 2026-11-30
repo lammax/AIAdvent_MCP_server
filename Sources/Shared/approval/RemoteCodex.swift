@@ -255,17 +255,7 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
             guard let repository else { throw RemoteConversationError.unavailable }
             let summaryPrompt = Self.rotationSummaryPrompt(jobID: job.id, directory: directory)
             let summary: String
-            if selectedConversation.open == false {
-                // EnergyBot may expose a continuation created by an earlier bridge
-                // release. It has no Desktop owner, so `codex queue` would wait
-                // forever for a writer that cannot consume the queued turn.
-                summary = try await runCodexThread(
-                    job: job,
-                    directory: directory,
-                    prompt: summaryPrompt,
-                    resumeSessionID: retiredSessionID
-                ).response
-            } else {
+            if selectedConversation.open == true {
                 summary = try await RemoteCodexQueueRunner(
                     codexPath: codexPath,
                     mcpServerPath: mcpServerPath,
@@ -276,6 +266,32 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                     directory: directory,
                     prompt: summaryPrompt
                 ).response
+            } else {
+                // Codex's app-server catalog does not report an `open` flag for
+                // normal Desktop conversations. Try non-interactive resume first
+                // for both closed and unknown-state chats, then fall back to the
+                // durable queue only when an active Desktop writer proves it owns
+                // the transcript. This prevents rotation from waiting forever on
+                // a queue with no Desktop owner.
+                do {
+                    summary = try await runCodexThread(
+                        job: job,
+                        directory: directory,
+                        prompt: summaryPrompt,
+                        resumeSessionID: retiredSessionID
+                    ).response
+                } catch RemoteConversationError.busy {
+                    summary = try await RemoteCodexQueueRunner(
+                        codexPath: codexPath,
+                        mcpServerPath: mcpServerPath,
+                        mcpDatabasePath: mcpDatabasePath,
+                        repository: repository
+                    ).run(
+                        job: job,
+                        directory: directory,
+                        prompt: summaryPrompt
+                    ).response
+                }
             }
             let rotatedPrompt = job.rotationOnly
                 ? Self.rotationOnlyCodexPrompt(job: job, directory: directory, summary: summary)

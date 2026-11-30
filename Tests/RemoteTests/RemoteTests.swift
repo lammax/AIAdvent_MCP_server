@@ -543,9 +543,17 @@ final class RemoteTests: XCTestCase {
               prompt="$1"
               shift
             done
-            printf '%s' "$prompt" > "\(newPrompt.path)"
-            printf '%s' 'Rotated answer' > "$output"
-            printf '%s\\n' '{"type":"thread.started","thread_id":"\(newID)"}'
+            case "$prompt" in
+              *"persisted history exceeded 25 MiB"*)
+                printf '%s' 'CURRENT IMPORTANT SUMMARY' > "$output"
+                printf '%s\\n' '{"type":"thread.started","thread_id":"\(oldID)"}'
+                ;;
+              *)
+                printf '%s' "$prompt" > "\(newPrompt.path)"
+                printf '%s' 'Rotated answer' > "$output"
+                printf '%s\\n' '{"type":"thread.started","thread_id":"\(newID)"}'
+                ;;
+            esac
             exit 0
             ;;
         esac
@@ -573,7 +581,7 @@ final class RemoteTests: XCTestCase {
         )
         let result = try await runner.run(job: running)
         XCTAssertEqual(result, .init(response: "Rotated answer", sessionID: newID))
-        XCTAssertTrue(try String(contentsOf: queueArguments, encoding: .utf8).contains("persisted history exceeded 25 MiB"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: queueArguments.path))
         let prompt = try String(contentsOf: newPrompt, encoding: .utf8)
         XCTAssertTrue(prompt.contains("CURRENT IMPORTANT SUMMARY"))
         XCTAssertTrue(prompt.contains("Do the current task"))
