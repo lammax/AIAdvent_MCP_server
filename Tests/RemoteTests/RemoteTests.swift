@@ -126,6 +126,23 @@ final class RemoteTests: XCTestCase {
         ])
     }
 
+    func testCodexThreadConfigPersistsDedicatedServerAndDatabase() throws {
+        let config = try XCTUnwrap(RemoteCodexMCPConfiguration.threadConfig(
+            serverPath: "/Users/test/Library/Application Support/EnergyBotRemote/bin/RemoteMCPServer",
+            databasePath: "/Users/test/Library/Application Support/EnergyBotRemote/approval.sqlite"
+        ))
+        let data = try JSONSerialization.data(withJSONObject: config)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let servers = try XCTUnwrap(object["mcp_servers"] as? [String: Any])
+        let remote = try XCTUnwrap(servers["remote"] as? [String: Any])
+        XCTAssertEqual(remote["command"] as? String,
+                       "/Users/test/Library/Application Support/EnergyBotRemote/bin/RemoteMCPServer")
+        XCTAssertEqual(remote["args"] as? [String], ["--stdio"])
+        let env = try XCTUnwrap(remote["env"] as? [String: String])
+        XCTAssertEqual(env["REMOTE_DB_PATH"],
+                       "/Users/test/Library/Application Support/EnergyBotRemote/approval.sqlite")
+    }
+
     func testCodexCatalogReadsHistorySizeAndExcludesRetiredConversation() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }
@@ -2995,7 +3012,7 @@ final class RemoteTests: XCTestCase {
                   printf '%s\\n' '{"id":3,"result":{"thread":{"id":"\(id)","projectId":"project-id"}}}' ;;
                 5)
                   case "$line" in
-                    *thread*name*set*Visible*) printf '%s\\n' '{"id":4,"result":{}}' ;;
+                    *thread*Visible*) printf '%s\\n' '{"id":4,"result":{}}' ;;
                     *) printf 'unexpected request: %s\\n' "$line" >&2; exit 20 ;;
                   esac
                   ;;

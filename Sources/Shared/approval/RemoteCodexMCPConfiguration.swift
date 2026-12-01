@@ -1,6 +1,19 @@
 import Foundation
 
 enum RemoteCodexMCPConfiguration {
+    static func threadConfig(serverPath: String?, databasePath: String?) -> [String: Any]? {
+        guard let serverPath, !serverPath.isEmpty else { return nil }
+
+        var server: [String: Any] = [
+            "command": serverPath,
+            "args": ["--stdio"],
+        ]
+        if let databasePath, !databasePath.isEmpty {
+            server["env"] = ["REMOTE_DB_PATH": databasePath]
+        }
+        return ["mcp_servers": ["remote": server]]
+    }
+
     static func overrides(serverPath: String?, databasePath: String?) -> [String] {
         guard let serverPath, !serverPath.isEmpty else { return [] }
 

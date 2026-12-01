@@ -104,6 +104,16 @@ struct CodexAppServerRunner: Sendable {
             if let projectID {
                 threadParams["projectId"] = projectID
             }
+            if let threadConfig = RemoteCodexMCPConfiguration.threadConfig(
+                serverPath: mcpServerPath,
+                databasePath: mcpDatabasePath
+            ) {
+                // Persist the EnergyBot-specific MCP route on the thread itself. The
+                // process-level -c overrides above cover this turn; this config keeps
+                // later Desktop continuations on EnergyBot Remote instead of falling
+                // back to Codex's global (old Remote) configuration.
+                threadParams["config"] = threadConfig
+            }
             try Self.send([
                 "id": 3,
                 "method": "thread/start",
