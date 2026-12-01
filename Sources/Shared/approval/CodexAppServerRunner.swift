@@ -133,8 +133,29 @@ struct CodexAppServerRunner: Sendable {
                 )
             }
 
+            // A durable projectId is necessary but not sufficient for Codex Desktop to
+            // materialize an app-server-created thread in its local sidebar catalog. The
+            // Desktop client also observes the explicit name update, so publish it before
+            // the first turn. This keeps rotated chats visible without a manual rename.
             try Self.send([
                 "id": 4,
+                "method": "thread/name/set",
+                "params": [
+                    "threadId": sessionID,
+                    "name": Self.threadName(for: job),
+                ],
+            ], to: inputPipe.fileHandleForWriting)
+            let named = try Self.response(
+                id: 4,
+                from: outputPipe.fileHandleForReading,
+                buffered: &buffered,
+                process: process,
+                error: errorPipe.fileHandleForReading
+            )
+            try Self.requireSuccess(named)
+
+            try Self.send([
+                "id": 5,
                 "method": "turn/start",
                 "params": [
                     "threadId": sessionID,
@@ -162,6 +183,17 @@ struct CodexAppServerRunner: Sendable {
             work.cancel()
             Task { @concurrent in await cancellation.cancel() }
         }
+    }
+
+    private static func threadName(for job: RemoteClaudeJob) -> String {
+        let firstLine = job.prompt
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map(String.init) ?? "Новый чат"
+        let normalized = firstLine
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return String((normalized.isEmpty ? "Новый чат" : normalized).prefix(120))
     }
 
     private static func gitPermissionOverrides(directory: String) -> [String] {

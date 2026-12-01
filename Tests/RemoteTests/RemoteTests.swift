@@ -2994,8 +2994,14 @@ final class RemoteTests: XCTestCase {
                 4)
                   printf '%s\\n' '{"id":3,"result":{"thread":{"id":"\(id)","projectId":"project-id"}}}' ;;
                 5)
+                  case "$line" in
+                    *thread*name*set*Visible*) printf '%s\\n' '{"id":4,"result":{}}' ;;
+                    *) printf 'unexpected request: %s\\n' "$line" >&2; exit 20 ;;
+                  esac
+                  ;;
+                6)
                   printf '%s\\n' '{"method":"turn/completed","params":{"threadId":"\(id)","turn":{"id":"turn","status":"completed","items":[{"type":"agentMessage","text":"Visible"}]}}}'
-                  printf '%s\\n' '{"id":4,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
+                  printf '%s\\n' '{"id":5,"result":{"turn":{"id":"turn","status":"inProgress","items":[]}}}'
                   ;;
               esac
             done
