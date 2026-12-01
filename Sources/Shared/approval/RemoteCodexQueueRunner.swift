@@ -33,6 +33,13 @@ struct RemoteCodexQueueRunner: Sendable {
         }
         let work = Task.detached(priority: .utility) {
             if job.messageQueuedAt == nil {
+                try Self.persistThreadConfig(
+                    executable: codexPath,
+                    mcpServerPath: mcpServerPath,
+                    mcpDatabasePath: mcpDatabasePath,
+                    threadID: threadID,
+                    directory: directory
+                )
                 try Self.queue(
                     executable: codexPath,
                     mcpServerPath: mcpServerPath,
@@ -78,6 +85,136 @@ struct RemoteCodexQueueRunner: Sendable {
         } onCancel: {
             work.cancel()
         }
+    }
+
+    /// Existing Desktop chats predate EnergyBot's per-thread MCP route. Update the
+    /// durable thread configuration before enqueueing a turn so Desktop executes the
+    /// queued message through EnergyBot Remote instead of its global Remote server.
+    private static func persistThreadConfig(
+        executable: String,
+        mcpServerPath: String?,
+        mcpDatabasePath: String?,
+        threadID: String,
+        directory: String
+    ) throws {
+        guard let config = RemoteCodexMCPConfiguration.threadConfig(
+            serverPath: mcpServerPath,
+            databasePath: mcpDatabasePath
+        ) else { return }
+
+        let process = Process()
+        let inputPipe = Pipe()
+        let outputPipe = Pipe()
+        let errorPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = ["app-server"]
+            + RemoteCodexMCPConfiguration.overrides(
+                serverPath: mcpServerPath,
+                databasePath: mcpDatabasePath
+            )
+            + ["--listen", "stdio://"]
+        process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        process.standardInput = inputPipe
+        process.standardOutput = outputPipe
+        process.standardError = errorPipe
+        var environment = ProcessInfo.processInfo.environment
+        environment["REMOTE_MESSAGE_CHANNEL"] = "web"
+        process.environment = environment
+        try process.run()
+        defer {
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                process.waitUntilExit()
+            }
+        }
+
+        var buffered = Data()
+        try send([
+            "id": 1,
+            "method": "initialize",
+            "params": [
+                "clientInfo": [
+                    "name": "Codex Desktop",
+                    "title": "Codex",
+                    "version": "0.171.0",
+                ],
+                "capabilities": ["experimentalApi": true],
+            ],
+        ], to: inputPipe.fileHandleForWriting)
+        try requireSuccess(response(
+            id: 1,
+            from: outputPipe.fileHandleForReading,
+            buffered: &buffered,
+            process: process,
+            error: errorPipe.fileHandleForReading
+        ))
+        try send(["method": "initialized", "params": [:]], to: inputPipe.fileHandleForWriting)
+        try send([
+            "id": 2,
+            "method": "thread/resume",
+            "params": [
+                "threadId": threadID,
+                "cwd": directory,
+                "config": config,
+            ],
+        ], to: inputPipe.fileHandleForWriting)
+        try requireSuccess(response(
+            id: 2,
+            from: outputPipe.fileHandleForReading,
+            buffered: &buffered,
+            process: process,
+            error: errorPipe.fileHandleForReading
+        ))
+        try inputPipe.fileHandleForWriting.close()
+    }
+
+    private static func send(_ message: [String: Any], to input: FileHandle) throws {
+        var data = try JSONSerialization.data(withJSONObject: message)
+        data.append(10)
+        try input.write(contentsOf: data)
+    }
+
+    private static func response(
+        id: Int,
+        from output: FileHandle,
+        buffered: inout Data,
+        process: Process,
+        error: FileHandle
+    ) throws -> [String: Any] {
+        while true {
+            while let newline = buffered.firstIndex(of: 10) {
+                let line = Data(buffered[..<newline])
+                buffered.removeSubrange(...newline)
+                guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+                    continue
+                }
+                let responseID = (message["id"] as? Int) ?? (message["id"] as? NSNumber)?.intValue
+                if responseID == id { return message }
+            }
+            guard buffered.count < 10_000_000 else { throw failure("thread/resume response exceeded the limit") }
+            let chunk = output.availableData
+            guard !chunk.isEmpty else {
+                process.waitUntilExit()
+                let detail = String(data: error.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let suffix = detail.map { " stderr: \(String($0.prefix(500)))" } ?? ""
+                throw RemoteClaudeJobError.processFailed(
+                    "Codex app-server could not persist the thread route (exit \(process.terminationStatus)).\(suffix)"
+                )
+            }
+            buffered.append(chunk)
+        }
+    }
+
+    private static func requireSuccess(_ message: [String: Any]) throws {
+        if let error = message["error"] as? [String: Any] {
+            let text = error["message"] as? String ?? "Codex app-server request failed."
+            throw RemoteClaudeJobError.processFailed(text)
+        }
+    }
+
+    private static func failure(_ stage: String) -> RemoteClaudeJobError {
+        RemoteClaudeJobError.processFailed("Codex app-server failed: \(stage).")
     }
 
     private static func queue(

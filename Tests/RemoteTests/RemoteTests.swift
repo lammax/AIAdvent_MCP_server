@@ -470,6 +470,73 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: queueCount, encoding: .utf8), "xx")
     }
 
+    func testQueueRunnerPersistsEnergyBotRouteBeforeEnqueueingOpenChat() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let id = UUID().uuidString
+        let jobID = UUID()
+        let script = fixture.directory.appendingPathComponent("route-before-queue")
+        let invocationCount = fixture.directory.appendingPathComponent("app-server-count")
+        let routeRequest = fixture.directory.appendingPathComponent("route-request")
+        let queueCount = fixture.directory.appendingPathComponent("queue-count")
+        try """
+        #!/bin/sh
+        case "$1" in
+          queue)
+            printf x >> "\(queueCount.path)"
+            exit 0
+            ;;
+          app-server)
+            count=0
+            if [ -f "\(invocationCount.path)" ]; then count=$(cat "\(invocationCount.path)"); fi
+            count=$((count + 1))
+            printf '%s' "$count" > "\(invocationCount.path)"
+            line_count=0
+            while IFS= read -r line; do
+              line_count=$((line_count + 1))
+              if [ "$count" -eq 1 ]; then
+                case "$line_count" in
+                  1) printf '%s\\n' '{"id":1,"result":{}}' ;;
+                  3)
+                    printf '%s' "$line" > "\(routeRequest.path)"
+                    printf '%s\\n' '{"id":2,"result":{}}'
+                    ;;
+                esac
+              else
+                case "$line_count" in
+                  1) printf '%s\\n' '{"id":1,"result":{}}' ;;
+                  3) printf '%s\\n' '{"id":2,"result":{"data":[{"id":"turn","status":"completed","items":[{"type":"userMessage","content":[{"type":"text","text":"Remote task ID: \(jobID.uuidString)"}]},{"type":"agentMessage","text":"Retained"}]}],"nextCursor":null}}' ;;
+                esac
+              fi
+            done
+            exit 0
+            ;;
+        esac
+        exit 8
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let job = RemoteClaudeJob(id: jobID, prompt: "Continue", workingDirectory: path,
+                                  status: .running, sessionID: id, createdAt: Date(), agent: "codex")
+
+        let result = try await RemoteCodexQueueRunner(
+            codexPath: script.path,
+            mcpServerPath: "/Users/test/Library/Application Support/EnergyBotRemote/bin/RemoteMCPServer",
+            mcpDatabasePath: "/Users/test/Library/Application Support/EnergyBotRemote/approval.sqlite",
+            repository: fixture.repository,
+            timeout: 5,
+            pollInterval: 0.01
+        ).run(job: job, directory: path, prompt: RemoteAgentRunner.codexPrompt(job: job, directory: path))
+
+        XCTAssertEqual(result, .init(response: "Retained", sessionID: id))
+        XCTAssertEqual(try String(contentsOf: queueCount, encoding: .utf8), "x")
+        XCTAssertEqual(try String(contentsOf: invocationCount, encoding: .utf8), "2")
+        let request = try String(contentsOf: routeRequest, encoding: .utf8)
+        XCTAssertTrue(request.contains("thread") && request.contains("resume"), request)
+        XCTAssertTrue(request.contains("EnergyBotRemote"), request)
+        XCTAssertTrue(request.contains("REMOTE_DB_PATH"), request)
+    }
+
     func testCodexRunnerWaitsForTransientInterruptedTurnToComplete() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }
@@ -3012,7 +3079,7 @@ final class RemoteTests: XCTestCase {
                   printf '%s\\n' '{"id":3,"result":{"thread":{"id":"\(id)","projectId":"project-id"}}}' ;;
                 5)
                   case "$line" in
-                    *thread*Visible*) printf '%s\\n' '{"id":4,"result":{}}' ;;
+                    *Visible*) printf '%s\\n' '{"id":4,"result":{}}' ;;
                     *) printf 'unexpected request: %s\\n' "$line" >&2; exit 20 ;;
                   esac
                   ;;
