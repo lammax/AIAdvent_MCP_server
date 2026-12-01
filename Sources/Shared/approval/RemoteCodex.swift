@@ -249,6 +249,18 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
         if let projectRegistry { directory = try await projectRegistry.resolve(job.workingDirectory) }
         else { directory = try RemoteProject.resolve(job.workingDirectory, in: projects) }
         let prompt = Self.codexPrompt(job: job, directory: directory)
+        if let sessionID = job.sessionID, selectedConversation?.open != true {
+            // Migrate legacy chats while they are not owned by Desktop. An active
+            // writer is deliberately allowed to defer the job: queueing it there
+            // would make Desktop use its global (old Remote) configuration.
+            try RemoteCodexQueueRunner.persistThreadConfig(
+                executable: codexPath,
+                mcpServerPath: mcpServerPath,
+                mcpDatabasePath: mcpDatabasePath,
+                threadID: sessionID,
+                directory: directory
+            )
+        }
         if let retiredSessionID = job.sessionID,
            let selectedConversation,
            (job.forceRotation || (job.automaticRotation && selectedConversation.historyBytes.map({ $0 > Self.codexRotationThresholdBytes }) == true)) {

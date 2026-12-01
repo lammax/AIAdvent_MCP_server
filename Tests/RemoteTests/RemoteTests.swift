@@ -537,6 +537,53 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(request.contains("REMOTE_DB_PATH"), request)
     }
 
+    func testQueueRunnerDefersLegacyOpenChatInsteadOfQueueingToGlobalRemote() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        let path = fixture.directory.resolvingSymlinksInPath().path
+        let script = fixture.directory.appendingPathComponent("route-busy")
+        let queueCount = fixture.directory.appendingPathComponent("queue-count")
+        try """
+        #!/bin/sh
+        case "$1" in
+          queue)
+            printf x >> "\(queueCount.path)"
+            exit 0
+            ;;
+          app-server)
+            line_count=0
+            while IFS= read -r line; do
+              line_count=$((line_count + 1))
+              case "$line_count" in
+                1) printf '%s\\n' '{"id":1,"result":{}}' ;;
+                3) printf '%s\\n' '{"id":2,"error":{"message":"thread already has an active writer"}}' ;;
+              esac
+            done
+            exit 0
+            ;;
+        esac
+        exit 8
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let job = RemoteClaudeJob(id: UUID(), prompt: "Continue", workingDirectory: path,
+                                  status: .running, sessionID: UUID().uuidString,
+                                  createdAt: Date(), agent: "codex")
+
+        do {
+            _ = try await RemoteCodexQueueRunner(
+                codexPath: script.path,
+                mcpServerPath: "/Users/test/Library/Application Support/EnergyBotRemote/bin/RemoteMCPServer",
+                mcpDatabasePath: "/Users/test/Library/Application Support/EnergyBotRemote/approval.sqlite",
+                repository: fixture.repository,
+                timeout: 1,
+                pollInterval: 0.01
+            ).run(job: job, directory: path, prompt: "Continue")
+            XCTFail("An active legacy writer must defer instead of queueing")
+        } catch RemoteConversationError.busy {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: queueCount.path))
+        }
+    }
+
     func testCodexRunnerWaitsForTransientInterruptedTurnToComplete() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }

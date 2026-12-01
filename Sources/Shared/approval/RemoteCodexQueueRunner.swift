@@ -90,7 +90,7 @@ struct RemoteCodexQueueRunner: Sendable {
     /// Existing Desktop chats predate EnergyBot's per-thread MCP route. Update the
     /// durable thread configuration before enqueueing a turn so Desktop executes the
     /// queued message through EnergyBot Remote instead of its global Remote server.
-    private static func persistThreadConfig(
+    static func persistThreadConfig(
         executable: String,
         mcpServerPath: String?,
         mcpDatabasePath: String?,
@@ -209,6 +209,9 @@ struct RemoteCodexQueueRunner: Sendable {
     private static func requireSuccess(_ message: [String: Any]) throws {
         if let error = message["error"] as? [String: Any] {
             let text = error["message"] as? String ?? "Codex app-server request failed."
+            if text.localizedCaseInsensitiveContains("already has an active writer") {
+                throw RemoteConversationError.busy
+            }
             throw RemoteClaudeJobError.processFailed(text)
         }
     }
