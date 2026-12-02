@@ -228,8 +228,15 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
     }
 
     public func run(job: RemoteClaudeJob) async throws -> RemoteClaudeJobResult {
+        let legacyEnergyBotSession = job.agent == "codex" && newThreadSource == "desktop"
+            && job.sessionID.map {
+                !RemoteCodexMCPConfiguration.hasThreadRoute(
+                    threadID: $0,
+                    databasePath: mcpDatabasePath
+                )
+            } == true
         var selectedConversation: RemoteConversation?
-        if let id = job.sessionID {
+        if let id = job.sessionID, !legacyEnergyBotSession {
             guard let conversations else { throw RemoteConversationError.unavailable }
             let target = try await conversations.validate(agent: job.agent, project: job.workingDirectory, id: id)
             if target.busy { throw RemoteConversationError.busy }
@@ -317,11 +324,7 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
         }
         if let sessionID = job.sessionID {
             guard let repository else { throw RemoteConversationError.unavailable }
-            let legacySession = !RemoteCodexMCPConfiguration.hasThreadRoute(
-                threadID: sessionID,
-                databasePath: mcpDatabasePath
-            )
-            if legacySession, newThreadSource == "desktop" {
+            if legacyEnergyBotSession {
                 // Never start a legacy thread through the Desktop app-server. Its
                 // persisted route is unknown and the old session may be owned by
                 // another client, which can otherwise leave the bridge waiting or
