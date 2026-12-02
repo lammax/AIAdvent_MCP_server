@@ -321,6 +321,18 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                 threadID: sessionID,
                 databasePath: mcpDatabasePath
             )
+            if legacySession, newThreadSource == "desktop" {
+                // Never start a legacy thread through the Desktop app-server. Its
+                // persisted route is unknown and the old session may be owned by
+                // another client, which can otherwise leave the bridge waiting or
+                // fail before the active-writer error is observable. A legacy chat
+                // always continues once in a new visible EnergyBot chat.
+                return try await migrateBusyCodexChat(
+                    job: job,
+                    directory: directory,
+                    retiredSessionID: sessionID
+                )
+            }
             if job.messageQueuedAt != nil {
                 do {
                     return try await RemoteCodexQueueRunner(
@@ -331,11 +343,7 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                     )
                         .run(job: job, directory: directory, prompt: prompt)
                 } catch RemoteConversationError.busy {
-                    return try await migrateBusyCodexChat(
-                        job: job,
-                        directory: directory,
-                        retiredSessionID: sessionID
-                    )
+                    throw RemoteConversationError.busy
                 }
             }
             do {
@@ -362,23 +370,8 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                     )
                         .run(job: job, directory: directory, prompt: prompt)
                 } catch RemoteConversationError.busy {
-                    return try await migrateBusyCodexChat(
-                        job: job,
-                        directory: directory,
-                        retiredSessionID: sessionID
-                    )
+                    throw RemoteConversationError.busy
                 }
-            } catch let error as RemoteClaudeJobError {
-                // A legacy thread can fail before it reports an active-writer conflict
-                // (for example when Codex rejects the old app-server/WebSocket session).
-                // Do not leave the task failed or make the user retry it: continue once
-                // in a new visible EnergyBot thread, just as for a busy legacy chat.
-                guard legacySession, Self.shouldMigrateLegacyResumeError(error) else { throw error }
-                return try await migrateBusyCodexChat(
-                    job: job,
-                    directory: directory,
-                    retiredSessionID: sessionID
-                )
             }
         }
         return try await runCodexThread(job: job, directory: directory, prompt: prompt)
@@ -397,11 +390,6 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
             prompt: prompt,
             retiredSessionID: retiredSessionID
         )
-    }
-
-    static func shouldMigrateLegacyResumeError(_ error: RemoteClaudeJobError) -> Bool {
-        if case .processFailed = error { return true }
-        return false
     }
 
     private static func legacyContinuationPrompt(job: RemoteClaudeJob, directory: String) -> String {
