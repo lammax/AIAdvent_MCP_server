@@ -318,13 +318,21 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
         if let sessionID = job.sessionID {
             guard let repository else { throw RemoteConversationError.unavailable }
             if job.messageQueuedAt != nil {
-                return try await RemoteCodexQueueRunner(
-                    codexPath: codexPath,
-                    mcpServerPath: mcpServerPath,
-                    mcpDatabasePath: mcpDatabasePath,
-                    repository: repository
-                )
-                    .run(job: job, directory: directory, prompt: prompt)
+                do {
+                    return try await RemoteCodexQueueRunner(
+                        codexPath: codexPath,
+                        mcpServerPath: mcpServerPath,
+                        mcpDatabasePath: mcpDatabasePath,
+                        repository: repository
+                    )
+                        .run(job: job, directory: directory, prompt: prompt)
+                } catch RemoteConversationError.busy {
+                    return try await migrateBusyCodexChat(
+                        job: job,
+                        directory: directory,
+                        retiredSessionID: sessionID
+                    )
+                }
             }
             do {
                 // A closed Codex chat has no desktop owner to consume `codex queue`.
@@ -337,17 +345,57 @@ public struct RemoteAgentRunner: RemoteClaudeJobRunning, Sendable {
                 )
             } catch RemoteConversationError.busy {
                 // An open desktop chat owns the rollout writer. Queueing is the supported
-                // way to hand the task to that owner without competing for the transcript.
-                return try await RemoteCodexQueueRunner(
-                    codexPath: codexPath,
-                    mcpServerPath: mcpServerPath,
-                    mcpDatabasePath: mcpDatabasePath,
-                    repository: repository
-                )
-                    .run(job: job, directory: directory, prompt: prompt)
+                // way to hand the task to that owner when the thread already carries the
+                // EnergyBot route. A legacy thread cannot be safely queued because Desktop
+                // would use the global (old Remote) configuration, so migrate it to a new
+                // visible thread instead of waiting forever.
+                do {
+                    return try await RemoteCodexQueueRunner(
+                        codexPath: codexPath,
+                        mcpServerPath: mcpServerPath,
+                        mcpDatabasePath: mcpDatabasePath,
+                        repository: repository
+                    )
+                        .run(job: job, directory: directory, prompt: prompt)
+                } catch RemoteConversationError.busy {
+                    return try await migrateBusyCodexChat(
+                        job: job,
+                        directory: directory,
+                        retiredSessionID: sessionID
+                    )
+                }
             }
         }
         return try await runCodexThread(job: job, directory: directory, prompt: prompt)
+    }
+
+    private func migrateBusyCodexChat(
+        job: RemoteClaudeJob,
+        directory: String,
+        retiredSessionID: String
+    ) async throws -> RemoteClaudeJobResult {
+        guard newThreadSource == "desktop" else { throw RemoteConversationError.busy }
+        let prompt = Self.legacyContinuationPrompt(job: job, directory: directory)
+        return try await runCodexThread(
+            job: job,
+            directory: directory,
+            prompt: prompt,
+            retiredSessionID: retiredSessionID
+        )
+    }
+
+    private static func legacyContinuationPrompt(job: RemoteClaudeJob, directory: String) -> String {
+        """
+        Техническое продолжение задачи в новом видимом чате проекта.
+
+        Старый чат занят Desktop и не может быть безопасно перенастроен на EnergyBot Remote.
+        Продолжай задачу в этом новом чате, используй состояние репозитория и не отправляй
+        запросы через старый Remote.
+
+        Проект: \(directory)
+        Исходная задача пользователя:
+        \(job.prompt)
+        """
     }
 
     private func runCodexThread(

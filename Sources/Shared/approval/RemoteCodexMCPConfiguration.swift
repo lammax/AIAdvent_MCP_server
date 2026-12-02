@@ -1,6 +1,22 @@
 import Foundation
 
 enum RemoteCodexMCPConfiguration {
+    static func hasThreadRoute(threadID: String, databasePath: String?) -> Bool {
+        guard let marker = threadRouteMarker(threadID: threadID, databasePath: databasePath) else { return false }
+        return FileManager.default.fileExists(atPath: marker)
+    }
+
+    static func registerThreadRoute(threadID: String, databasePath: String?) {
+        guard let marker = threadRouteMarker(threadID: threadID, databasePath: databasePath) else { return }
+        let directory = URL(fileURLWithPath: marker).deletingLastPathComponent().path
+        try? FileManager.default.createDirectory(
+            atPath: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        FileManager.default.createFile(atPath: marker, contents: Data(), attributes: [.posixPermissions: 0o600])
+    }
+
     static func threadConfig(serverPath: String?, databasePath: String?) -> [String: Any]? {
         guard let serverPath, !serverPath.isEmpty else { return nil }
 
@@ -12,6 +28,17 @@ enum RemoteCodexMCPConfiguration {
             server["env"] = ["REMOTE_DB_PATH": databasePath]
         }
         return ["mcp_servers": ["remote": server]]
+    }
+
+    private static func threadRouteMarker(threadID: String, databasePath: String?) -> String? {
+        guard UUID(uuidString: threadID) != nil,
+              let databasePath,
+              !databasePath.isEmpty else { return nil }
+        return URL(fileURLWithPath: databasePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("codex-thread-routes", isDirectory: true)
+            .appendingPathComponent(threadID)
+            .path
     }
 
     static func overrides(serverPath: String?, databasePath: String?) -> [String] {

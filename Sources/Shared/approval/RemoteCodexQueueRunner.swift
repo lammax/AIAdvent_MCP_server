@@ -33,13 +33,18 @@ struct RemoteCodexQueueRunner: Sendable {
         }
         let work = Task.detached(priority: .utility) {
             if job.messageQueuedAt == nil {
-                try Self.persistThreadConfig(
-                    executable: codexPath,
-                    mcpServerPath: mcpServerPath,
-                    mcpDatabasePath: mcpDatabasePath,
+                if !RemoteCodexMCPConfiguration.hasThreadRoute(
                     threadID: threadID,
-                    directory: directory
-                )
+                    databasePath: mcpDatabasePath
+                ) {
+                    try Self.persistThreadConfig(
+                        executable: codexPath,
+                        mcpServerPath: mcpServerPath,
+                        mcpDatabasePath: mcpDatabasePath,
+                        threadID: threadID,
+                        directory: directory
+                    )
+                }
                 try Self.queue(
                     executable: codexPath,
                     mcpServerPath: mcpServerPath,
@@ -165,6 +170,10 @@ struct RemoteCodexQueueRunner: Sendable {
             process: process,
             error: errorPipe.fileHandleForReading
         ))
+        RemoteCodexMCPConfiguration.registerThreadRoute(
+            threadID: threadID,
+            databasePath: mcpDatabasePath
+        )
         try inputPipe.fileHandleForWriting.close()
     }
 

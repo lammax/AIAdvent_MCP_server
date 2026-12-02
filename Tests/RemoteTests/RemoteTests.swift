@@ -153,6 +153,31 @@ final class RemoteTests: XCTestCase {
                        "/Users/test/Library/Application Support/EnergyBotRemote/approval.sqlite")
     }
 
+    func testCodexThreadRouteRegistryMarksOnlyConfiguredThreads() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EnergyBotRoutes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let databasePath = directory.appendingPathComponent("approval.sqlite").path
+        let threadID = UUID().uuidString
+
+        XCTAssertFalse(RemoteCodexMCPConfiguration.hasThreadRoute(
+            threadID: threadID,
+            databasePath: databasePath
+        ))
+        RemoteCodexMCPConfiguration.registerThreadRoute(
+            threadID: threadID,
+            databasePath: databasePath
+        )
+        XCTAssertTrue(RemoteCodexMCPConfiguration.hasThreadRoute(
+            threadID: threadID,
+            databasePath: databasePath
+        ))
+        XCTAssertFalse(RemoteCodexMCPConfiguration.hasThreadRoute(
+            threadID: UUID().uuidString,
+            databasePath: databasePath
+        ))
+    }
+
     func testCodexCatalogReadsHistorySizeAndExcludesRetiredConversation() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }

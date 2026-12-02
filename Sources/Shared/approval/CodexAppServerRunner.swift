@@ -132,6 +132,10 @@ struct CodexAppServerRunner: Sendable {
                   UUID(uuidString: sessionID) != nil else {
                 throw Self.failure("thread/start did not return a valid thread")
             }
+            RemoteCodexMCPConfiguration.registerThreadRoute(
+                threadID: sessionID,
+                databasePath: mcpDatabasePath
+            )
             if let retiredSessionID {
                 guard let repository else { throw Self.failure("rotation repository is unavailable") }
                 try await repository.markCodexConversationRotated(
