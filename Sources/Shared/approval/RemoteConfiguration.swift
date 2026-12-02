@@ -3,6 +3,7 @@ import Foundation
 public struct RemoteServiceConfiguration: Sendable {
     public let databasePath: String
     public let timeout: TimeInterval
+    public let bridgeTimeout: TimeInterval
     public let resumableTimeout: TimeInterval
     public let resumableWaitTimeout: TimeInterval
 
@@ -18,6 +19,13 @@ public struct RemoteServiceConfiguration: Sendable {
         } else {
             timeout = ApprovalService.defaultTimeout
         }
+
+        let bridgeTimeout = try seconds(
+            environment["REMOTE_BRIDGE_TIMEOUT_SECONDS"],
+            default: 3_600,
+            name: "REMOTE_BRIDGE_TIMEOUT_SECONDS",
+            range: 300...86_400
+        )
 
         let resumableTimeout = try seconds(
             environment["REMOTE_RESUMABLE_TIMEOUT_SECONDS"],
@@ -36,6 +44,7 @@ public struct RemoteServiceConfiguration: Sendable {
             databasePath: environment["REMOTE_DB_PATH"]
                 ?? SQLiteApprovalRepository.defaultDatabasePath(),
             timeout: timeout,
+            bridgeTimeout: bridgeTimeout,
             resumableTimeout: resumableTimeout,
             resumableWaitTimeout: resumableWaitTimeout
         )
@@ -66,6 +75,7 @@ public struct RemoteHTTPConfiguration: Sendable {
     public let projectsPath: String
     public let creationRootsPath: String
     public let timeout: TimeInterval
+    public let bridgeTimeout: TimeInterval
     public let resumableTimeout: TimeInterval
     public let resumableWaitTimeout: TimeInterval
     public let claudeExecutablePath: String
@@ -190,6 +200,7 @@ public struct RemoteHTTPConfiguration: Sendable {
             projectsPath: projectsPath,
             creationRootsPath: creationRootsPath,
             timeout: service.timeout,
+            bridgeTimeout: service.bridgeTimeout,
             resumableTimeout: service.resumableTimeout,
             resumableWaitTimeout: service.resumableWaitTimeout,
             claudeExecutablePath: claudeExecutablePath,

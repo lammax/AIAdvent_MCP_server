@@ -126,6 +126,16 @@ final class RemoteTests: XCTestCase {
         ])
     }
 
+    func testRemoteServiceConfigurationUsesDedicatedBridgeTimeout() throws {
+        let configuration = try RemoteServiceConfiguration.load(environment: [
+            "REMOTE_DB_PATH": "/tmp/energybot-approval.sqlite",
+            "REMOTE_BRIDGE_TIMEOUT_SECONDS": "1800",
+        ])
+
+        XCTAssertEqual(configuration.timeout, ApprovalService.defaultTimeout)
+        XCTAssertEqual(configuration.bridgeTimeout, 1800)
+    }
+
     func testCodexThreadConfigPersistsDedicatedServerAndDatabase() throws {
         let config = try XCTUnwrap(RemoteCodexMCPConfiguration.threadConfig(
             serverPath: "/Users/test/Library/Application Support/EnergyBotRemote/bin/RemoteMCPServer",
