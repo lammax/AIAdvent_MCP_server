@@ -178,6 +178,11 @@ final class RemoteTests: XCTestCase {
         ))
     }
 
+    func testLegacyResumeProcessFailureTriggersMigrationPolicy() {
+        XCTAssertTrue(RemoteAgentRunner.shouldMigrateLegacyResumeError(.processFailed("403 Forbidden")))
+        XCTAssertFalse(RemoteAgentRunner.shouldMigrateLegacyResumeError(.notCancellable))
+    }
+
     func testCodexCatalogReadsHistorySizeAndExcludesRetiredConversation() async throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }
